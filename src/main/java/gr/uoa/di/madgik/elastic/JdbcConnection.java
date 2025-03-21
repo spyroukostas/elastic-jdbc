@@ -4,9 +4,12 @@ import org.apache.http.HttpHost;
 import org.apache.http.auth.AuthScope;
 import org.apache.http.auth.UsernamePasswordCredentials;
 import org.apache.http.client.CredentialsProvider;
+import org.apache.http.client.config.RequestConfig;
 import org.apache.http.conn.ssl.NoopHostnameVerifier;
 import org.apache.http.impl.client.BasicCredentialsProvider;
+import org.apache.http.impl.nio.client.HttpAsyncClientBuilder;
 import org.elasticsearch.client.RestClient;
+import org.elasticsearch.client.RestClientBuilder;
 
 import javax.net.ssl.SSLContext;
 import java.sql.*;
@@ -53,13 +56,29 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
             SSLContext sslContext = SSLContext.getInstance("TLS");
             sslContext.init(null, null, null);
 
-            RestClient restClient = RestClient.builder(httpHost)
-                    .setHttpClientConfigCallback(config -> config
-                            .setDefaultCredentialsProvider(credentialsProvider)
-                            .setSSLContext(sslContext)
-                            .setSSLHostnameVerifier(NoopHostnameVerifier.INSTANCE)
-                    )
-                    .build();
+            RestClientBuilder builder = RestClient.builder(httpHost);
+            builder.setRequestConfigCallback(
+                    new RestClientBuilder.RequestConfigCallback() {
+                        @Override
+                        public RequestConfig.Builder customizeRequestConfig(
+                                RequestConfig.Builder requestConfigBuilder) {
+                            return requestConfigBuilder
+                                    .setSocketTimeout(0);
+                        }
+                    }
+            );
+            builder.setHttpClientConfigCallback(
+                    new RestClientBuilder.HttpClientConfigCallback() {
+                        @Override
+                        public HttpAsyncClientBuilder customizeHttpClient(HttpAsyncClientBuilder httpClientBuilder) {
+                            return httpClientBuilder
+                                    .setDefaultCredentialsProvider(credentialsProvider)
+                                    .setSSLContext(sslContext)
+                                    .setSSLHostnameVerifier(NoopHostnameVerifier.INSTANCE);
+                        }
+                    }
+            );
+            RestClient restClient = builder.build();
 
             logger.fine("Connected to: " + url);
             client = restClient;
