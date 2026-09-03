@@ -1,5 +1,6 @@
 package gr.uoa.di.madgik.elastic;
 
+import gr.uoa.di.madgik.elastic.sql.OrderByAliasRewriter;
 import org.elasticsearch.client.Request;
 import org.elasticsearch.client.Response;
 import org.elasticsearch.client.RestClient;
@@ -151,6 +152,9 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
         checkClosed();
         // TODO: refactor
         try {
+            // Elasticsearch SQL rejects ORDER BY on an unaliased aggregate expression; alias it first.
+            sql = OrderByAliasRewriter.rewrite(sql);
+
             Request request = new Request("GET", "/_sql");
             request.addParameter("format", "json");
             String requestBody = String.format("{\"query\": \"%s\"}", sql);
