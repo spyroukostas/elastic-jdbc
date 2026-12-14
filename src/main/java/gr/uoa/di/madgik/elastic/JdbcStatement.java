@@ -16,6 +16,7 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
     protected RestClient client;
     protected ResultSet resultSet;
     protected long maxRows = 0;
+    protected int fetchSize = 0;
 
     private volatile boolean closed;
     private boolean closeOnCompletion;
@@ -199,16 +200,20 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
         return ResultSet.FETCH_FORWARD;
     }
 
+    /** A hint for the number of rows to fetch per request; 0 leaves the choice to the driver. */
     @Override
     public void setFetchSize(int rows) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        if (rows < 0) {
+            throw new SQLException("Fetch size must be >= 0, got " + rows);
+        }
+        this.fetchSize = rows;
     }
 
     @Override
     public int getFetchSize() throws SQLException {
         checkClosed();
-        return 0;
+        return fetchSize;
     }
 
     @Override
