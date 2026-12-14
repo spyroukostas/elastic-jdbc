@@ -1,11 +1,17 @@
 package gr.uoa.di.madgik.elastic;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import gr.uoa.di.madgik.elastic.sql.OrderByAliasRewriter;
+import org.apache.http.util.EntityUtils;
 import org.elasticsearch.client.Request;
 import org.elasticsearch.client.Response;
+import org.elasticsearch.client.ResponseException;
 import org.elasticsearch.client.RestClient;
 
+import java.io.IOException;
 import java.sql.*;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 public class JdbcStatement extends JdbcWrapper implements Statement {
@@ -49,9 +55,7 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
 
     @Override
     public ResultSet executeQuery(String sql) throws SQLException {
-        if (!execute(sql)) {
-            throw new SQLException("Error executing sql query: " + sql);
-        }
+        execute(sql);
         return resultSet;
     }
 
@@ -151,23 +155,67 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
     @Override
     public boolean execute(String sql) throws SQLException {
         checkClosed();
-        // TODO: refactor
+        // Elasticsearch SQL rejects ORDER BY on an unaliased aggregate expression; alias it first.
+        sql = OrderByAliasRewriter.rewrite(sql);
+
+        Request request = new Request("GET", "/_sql");
+        request.addParameter("format", "json");
+        String requestBody = String.format("{\"query\": \"%s\"}", sql);
+        request.setJsonEntity(requestBody);
+
+        Response response;
         try {
-            // Elasticsearch SQL rejects ORDER BY on an unaliased aggregate expression; alias it first.
-            sql = OrderByAliasRewriter.rewrite(sql);
-
-            Request request = new Request("GET", "/_sql");
-            request.addParameter("format", "json");
-            String requestBody = String.format("{\"query\": \"%s\"}", sql);
-            request.setJsonEntity(requestBody);
-
-            Response response = this.client.performRequest(request);
-            this.resultSet = new JdbcResultSet(this, response);
-            return true;
-        } catch (Exception e) {
-            logger.severe(e.getMessage());
+            response = this.client.performRequest(request);
+        } catch (ResponseException e) {
+            logger.log(Level.FINE, "Elasticsearch rejected: " + sql, e);
+            throw toSqlException(e, sql);
+        } catch (IOException e) {
+            logger.log(Level.FINE, "Elasticsearch request failed: " + sql, e);
+            throw new SQLTransientConnectionException("Could not reach Elasticsearch: " + e + "; SQL: " + sql, "08001", e);
         }
-        return false;
+        this.resultSet = new JdbcResultSet(this, response);
+        return true;
+    }
+
+    /**
+     * Turns an Elasticsearch error response into an SQLException carrying the error type and reason:
+     * 400 is a syntax/verification error, 401/403 an authorization error.
+     */
+    static SQLException toSqlException(ResponseException e, String sql) {
+        Response response = e.getResponse();
+        int status = response.getStatusLine().getStatusCode();
+        String body = "";
+        try {
+            if (response.getEntity() != null) {
+                body = EntityUtils.toString(response.getEntity());
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // the status code alone still identifies the failure
+        }
+
+        String detail = body;
+        try {
+            JsonNode error = new ObjectMapper().readTree(body).path("error");
+            if (error.isObject()) {
+                JsonNode source = error.hasNonNull("reason") ? error : error.path("root_cause").path(0);
+                if (source.hasNonNull("reason")) {
+                    detail = source.path("type").asText("error") + ": " + source.path("reason").asText();
+                }
+            } else if (error.isTextual()) {
+                detail = error.asText();
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // not JSON: keep the raw body
+        }
+
+        String message = "Elasticsearch rejected the query (HTTP " + status + "): " + detail + "; SQL: " + sql;
+        if (status == 400) {
+            return new SQLSyntaxErrorException(message, "42000", e);
+        }
+        if (status == 401 || status == 403) {
+            return new SQLInvalidAuthorizationSpecException(message, "28000", e);
+        }
+        return new SQLException(message, null, status, e);
     }
 
     @Override

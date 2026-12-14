@@ -49,7 +49,7 @@ public class JdbcPreparedStatement extends JdbcStatement implements PreparedStat
         }
         // FIXME: move to nativeSQL?
         String[] parts = translated.split("GROUP BY", 2);
-        if (parts[1].matches("\\s+[a-z0-9]+\\.[a-z0-9]+\\..*")) {
+        if (parts.length > 1 && parts[1].matches("\\s+[a-z0-9]+\\.[a-z0-9]+\\..*")) {
             translated = translated.split("GROUP BY", 2)[0];
         }
         return executeQuery(translated);
