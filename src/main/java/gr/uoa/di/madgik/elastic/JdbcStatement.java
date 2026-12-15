@@ -2,7 +2,8 @@ package gr.uoa.di.madgik.elastic;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import gr.uoa.di.madgik.elastic.sql.OrderByAliasRewriter;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import gr.uoa.di.madgik.elastic.sql.BoundSql;
 import org.apache.http.util.EntityUtils;
 import org.elasticsearch.client.Request;
 import org.elasticsearch.client.Response;
@@ -157,12 +158,16 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
     @Override
     public boolean execute(String sql) throws SQLException {
         checkClosed();
-        // Elasticsearch SQL rejects ORDER BY on an unaliased aggregate expression; alias it first.
-        sql = OrderByAliasRewriter.rewrite(sql);
+        execute(BoundSql.of(sql));
+        return true;
+    }
 
+    protected void execute(BoundSql query) throws SQLException {
         Request request = new Request("POST", "/_sql");
         request.addParameter("format", "json");
-        request.setJsonEntity(requestBody(sql));
+        request.setJsonEntity(requestBody(query));
+
+        String sql = query.getParams().isEmpty() ? query.getSql() : query.getSql() + "; parameters: " + query.getParams();
 
         Response response;
         try {
@@ -175,11 +180,14 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
             throw new SQLTransientConnectionException("Could not reach Elasticsearch: " + e + "; SQL: " + sql, "08001", e);
         }
         this.resultSet = new JdbcResultSet(this, response);
-        return true;
     }
 
-    private static String requestBody(String sql) {
-        return MAPPER.createObjectNode().put("query", sql).toString();
+    private static String requestBody(BoundSql query) {
+        ObjectNode body = MAPPER.createObjectNode().put("query", query.getSql());
+        if (!query.getParams().isEmpty()) {
+            body.set("params", MAPPER.valueToTree(query.getParams()));
+        }
+        return body.toString();
     }
 
     /**

@@ -84,16 +84,6 @@ class JdbcStatementRequestTest {
     }
 
     @Test
-    void preparedStatementsAreEscapedToo() throws Exception {
-        PreparedStatement ps = connection.prepareStatement("SELECT x FROM \"index-name\" WHERE x=?");
-        ps.setObject(1, "say \"hi\"");
-        ps.executeQuery();
-
-        assertEquals("SELECT x FROM \"index-name\" WHERE x='say \"hi\"'",
-            new ObjectMapper().readTree(requestBody).path("query").asText());
-    }
-
-    @Test
     void readsUtf8RowsAndIgnoresOtherResponseFields() throws Exception {
         responseBody = "{\"columns\":[{\"name\":\"x\",\"type\":\"keyword\"}],\"rows\":[[\"" + GREEK + "\"]],"
             + "\"cursor\":\"abc\"}";

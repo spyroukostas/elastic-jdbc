@@ -1,22 +1,24 @@
 package gr.uoa.di.madgik.elastic;
 
+import gr.uoa.di.madgik.elastic.sql.BoundSql;
+import gr.uoa.di.madgik.elastic.sql.ParameterValue;
+
 import java.io.InputStream;
 import java.io.Reader;
 import java.math.BigDecimal;
 import java.net.URL;
 import java.sql.*;
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
-import java.util.logging.Logger;
 
 public class JdbcPreparedStatement extends JdbcStatement implements PreparedStatement {
 
-    private final Logger logger = Logger.getLogger(JdbcPreparedStatement.class.getName());
-
     protected final String sql;
-    private final Map<Integer, String> parameters = new HashMap<>();
+    private final Map<Integer, Object> parameters = new HashMap<>();
 
     public JdbcPreparedStatement(JdbcConnection con, String sql) {
         super(con);
@@ -29,30 +31,27 @@ public class JdbcPreparedStatement extends JdbcStatement implements PreparedStat
     }
 
 
+    private void bind(int parameterIndex, Object value) throws SQLException {
+        checkClosed();
+        if (parameterIndex < 1) {
+            throw new SQLException("Invalid parameter index: " + parameterIndex, "07009");
+        }
+        this.parameters.put(parameterIndex, value);
+    }
+
     @Override
     public ResultSet executeQuery() throws SQLException {
         checkClosed();
-        // TODO: refactor
-        String translated = sql;
-        for (int i = 1; i <= parameters.size(); i++) {
-            if (parameters.get(i).equals("'null'")) {
-                String part = translated.split("\\?", 2)[0];
-                if (part.endsWith("!=")) {
-                    translated = translated.replaceFirst("!=\\?", " is NOT NULL ");
-                } else if (part.endsWith("=")) {
-                    translated = translated.replaceFirst("=\\?", " is NULL ");
-                } else {
-                    translated = translated.replaceFirst("\\?", parameters.get(i));
-                }
-            } else
-                translated = translated.replaceFirst("\\?", parameters.get(i));
+        int count = parameters.isEmpty() ? 0 : Collections.max(parameters.keySet());
+        List<Object> values = new ArrayList<>(count);
+        for (int i = 1; i <= count; i++) {
+            if (!parameters.containsKey(i)) {
+                throw new SQLException("No value set for parameter " + i + "; SQL: " + sql, "07001");
+            }
+            values.add(parameters.get(i));
         }
-        // FIXME: move to nativeSQL?
-        String[] parts = translated.split("GROUP BY", 2);
-        if (parts.length > 1 && parts[1].matches("\\s+[a-z0-9]+\\.[a-z0-9]+\\..*")) {
-            translated = translated.split("GROUP BY", 2)[0];
-        }
-        return executeQuery(translated);
+        execute(BoundSql.of(sql, values));
+        return resultSet;
     }
 
     @Override
@@ -63,104 +62,92 @@ public class JdbcPreparedStatement extends JdbcStatement implements PreparedStat
 
     @Override
     public void setNull(int parameterIndex, int sqlType) throws SQLException {
-        checkClosed();
-        this.parameters.put(parameterIndex, "null");
+        bind(parameterIndex, null);
     }
 
     @Override
     public void setBoolean(int parameterIndex, boolean x) throws SQLException {
-        checkClosed();
-        this.parameters.put(parameterIndex, String.valueOf(x));
+        bind(parameterIndex, ParameterValue.of(x));
     }
 
     @Override
     public void setByte(int parameterIndex, byte x) throws SQLException {
-        checkClosed();
-        this.parameters.put(parameterIndex, String.valueOf(x));
+        bind(parameterIndex, ParameterValue.of(x));
     }
 
     @Override
     public void setShort(int parameterIndex, short x) throws SQLException {
-        checkClosed();
-        this.parameters.put(parameterIndex, String.valueOf(x));
+        bind(parameterIndex, ParameterValue.of(x));
     }
 
     @Override
     public void setInt(int parameterIndex, int x) throws SQLException {
-        checkClosed();
-        this.parameters.put(parameterIndex, String.valueOf(x));
+        bind(parameterIndex, ParameterValue.of(x));
     }
 
     @Override
     public void setLong(int parameterIndex, long x) throws SQLException {
-        checkClosed();
-        this.parameters.put(parameterIndex, String.valueOf(x));
+        bind(parameterIndex, ParameterValue.of(x));
     }
 
     @Override
     public void setFloat(int parameterIndex, float x) throws SQLException {
-        checkClosed();
-        this.parameters.put(parameterIndex, String.valueOf(x));
+        bind(parameterIndex, ParameterValue.of(x));
     }
 
     @Override
     public void setDouble(int parameterIndex, double x) throws SQLException {
-        checkClosed();
-        this.parameters.put(parameterIndex, String.valueOf(x));
+        bind(parameterIndex, ParameterValue.of(x));
     }
 
     @Override
     public void setBigDecimal(int parameterIndex, BigDecimal x) throws SQLException {
-        checkClosed();
-        this.parameters.put(parameterIndex, String.valueOf(x));
+        bind(parameterIndex, ParameterValue.of(x));
     }
 
     @Override
     public void setString(int parameterIndex, String x) throws SQLException {
-        checkClosed();
-        this.parameters.put(parameterIndex, String.format("'%s'", x));
+        bind(parameterIndex, ParameterValue.of(x));
     }
 
     @Override
     public void setBytes(int parameterIndex, byte[] x) throws SQLException {
         checkClosed();
-        this.parameters.put(parameterIndex, Arrays.toString(x));
+        throw new SQLFeatureNotSupportedException("Unsupported Operation");
     }
 
     @Override
     public void setDate(int parameterIndex, Date x) throws SQLException {
-        checkClosed();
-        this.parameters.put(parameterIndex, String.valueOf(x.toInstant()));
+        bind(parameterIndex, ParameterValue.of(x));
     }
 
     @Override
     public void setTime(int parameterIndex, Time x) throws SQLException {
         checkClosed();
-        this.parameters.put(parameterIndex, String.valueOf(x.toInstant()));
+        throw new SQLFeatureNotSupportedException("Unsupported Operation");
     }
 
     @Override
     public void setTimestamp(int parameterIndex, Timestamp x) throws SQLException {
-        checkClosed();
-        this.parameters.put(parameterIndex, String.valueOf(x.toInstant()));
+        bind(parameterIndex, ParameterValue.of(x));
     }
 
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x, int length) throws SQLException {
         checkClosed();
-
+        throw new SQLFeatureNotSupportedException("Unsupported Operation");
     }
 
     @Override
     public void setUnicodeStream(int parameterIndex, InputStream x, int length) throws SQLException {
         checkClosed();
-
+        throw new SQLFeatureNotSupportedException("Unsupported Operation");
     }
 
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x, int length) throws SQLException {
         checkClosed();
-
+        throw new SQLFeatureNotSupportedException("Unsupported Operation");
     }
 
     @Override
@@ -171,18 +158,12 @@ public class JdbcPreparedStatement extends JdbcStatement implements PreparedStat
 
     @Override
     public void setObject(int parameterIndex, Object x, int targetSqlType) throws SQLException {
-        checkClosed();
-        this.parameters.put(parameterIndex, String.valueOf(x));
+        bind(parameterIndex, ParameterValue.of(x, targetSqlType));
     }
 
     @Override
     public void setObject(int parameterIndex, Object x) throws SQLException {
-        checkClosed();
-        String item = String.valueOf(x);
-        if (!item.matches("[0-9]+\\.?[0-9]*")) {
-            item = "'" + item + "'";
-        }
-        this.parameters.put(parameterIndex, item);
+        bind(parameterIndex, ParameterValue.of(x));
     }
 
     @Override
