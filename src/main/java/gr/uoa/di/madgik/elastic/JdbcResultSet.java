@@ -1,11 +1,12 @@
 package gr.uoa.di.madgik.elastic;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import gr.uoa.di.madgik.elastic.sql.ColumnInfo;
+import gr.uoa.di.madgik.elastic.sql.SqlResponseResults;
 import org.elasticsearch.client.Response;
-import org.json.simple.parser.JSONParser;
 
 import java.io.*;
 import java.math.BigDecimal;
@@ -19,6 +20,11 @@ import java.util.logging.Logger;
 public class JdbcResultSet extends JdbcWrapper implements ResultSet {
 
     private static final Logger logger = Logger.getLogger(JdbcResultSet.class.getName());
+    /** Reads integers as Long even when they fit in an Integer, so a column's Java type doesn't vary by row. */
+    private static final ObjectMapper RESPONSE_MAPPER = new ObjectMapper()
+            .configure(DeserializationFeature.USE_LONG_FOR_INTS, true)
+            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+
     private final ObjectMapper mapper = new ObjectMapper();
 
     private JdbcStatement statement;
@@ -39,19 +45,16 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
         this.rowsIterator = rsRows.iterator();
     }
 
-    @SuppressWarnings("unchecked")
     public JdbcResultSet(JdbcStatement statement, Response response) throws SQLException {
         this.mapper.configure(SerializationFeature.FAIL_ON_EMPTY_BEANS, false);
         this.statement = statement;
         this.fetchSize = statement.getFetchSize();
-        // TODO: refactor
-        try {
-            JSONParser parser = new JSONParser();
-            Map<String, Object> results = (Map<String, Object>) parser.parse(new InputStreamReader(response.getEntity().getContent()));
-            ColumnInfo[] columns = mapper.convertValue(results.get("columns"), ColumnInfo[].class);
+        // Jackson detects the encoding from the bytes, independently of the platform's default charset.
+        try (InputStream content = response.getEntity().getContent()) {
+            SqlResponseResults results = RESPONSE_MAPPER.readValue(content, SqlResponseResults.class);
 
-            this.rsColumns = new ResultSetColumns(columns);
-            this.rsRows = (List<List<Object>>) results.get("rows");
+            this.rsColumns = new ResultSetColumns(results.getColumns().toArray(new ColumnInfo[0]));
+            this.rsRows = results.getRows();
             this.rowsIterator = this.rsRows.iterator();
             this.rsMetadata = new JdbcResultSetMetaData(rsColumns);
 

@@ -10,6 +10,7 @@ import org.elasticsearch.client.ResponseException;
 import org.elasticsearch.client.RestClient;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.sql.*;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -17,6 +18,7 @@ import java.util.logging.Logger;
 public class JdbcStatement extends JdbcWrapper implements Statement {
 
     private static final Logger logger = Logger.getLogger(JdbcStatement.class.getName());
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     protected Connection connection;
     protected RestClient client;
@@ -158,10 +160,9 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
         // Elasticsearch SQL rejects ORDER BY on an unaliased aggregate expression; alias it first.
         sql = OrderByAliasRewriter.rewrite(sql);
 
-        Request request = new Request("GET", "/_sql");
+        Request request = new Request("POST", "/_sql");
         request.addParameter("format", "json");
-        String requestBody = String.format("{\"query\": \"%s\"}", sql);
-        request.setJsonEntity(requestBody);
+        request.setJsonEntity(requestBody(sql));
 
         Response response;
         try {
@@ -177,6 +178,10 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
         return true;
     }
 
+    private static String requestBody(String sql) {
+        return MAPPER.createObjectNode().put("query", sql).toString();
+    }
+
     /**
      * Turns an Elasticsearch error response into an SQLException carrying the error type and reason:
      * 400 is a syntax/verification error, 401/403 an authorization error.
@@ -187,7 +192,7 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
         String body = "";
         try {
             if (response.getEntity() != null) {
-                body = EntityUtils.toString(response.getEntity());
+                body = EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
             }
         } catch (IOException | RuntimeException ignored) {
             // the status code alone still identifies the failure
@@ -195,7 +200,7 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
 
         String detail = body;
         try {
-            JsonNode error = new ObjectMapper().readTree(body).path("error");
+            JsonNode error = MAPPER.readTree(body).path("error");
             if (error.isObject()) {
                 JsonNode source = error.hasNonNull("reason") ? error : error.path("root_cause").path(0);
                 if (source.hasNonNull("reason")) {
