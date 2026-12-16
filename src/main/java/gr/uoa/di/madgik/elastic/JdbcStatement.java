@@ -15,10 +15,8 @@ import org.elasticsearch.client.RestClient;
 import org.elasticsearch.client.RestClientBuilder;
 
 import java.io.IOException;
-import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.sql.*;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Level;
@@ -39,11 +37,10 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
     /** Aggregates that need a lot of memory per group; larger pages can exceed the memory limit of a node. */
     private static final Pattern MEMORY_HEAVY = Pattern.compile(
         "\\b(DISTINCT|MIN|MAX|FIRST|FIRST_VALUE|LAST|LAST_VALUE|PERCENTILE|PERCENTILE_RANK|MAD)\\b", Pattern.CASE_INSENSITIVE);
-    private static final Duration CLOSE_TIMEOUT = Duration.ofSeconds(5);
+    private static final int CLOSE_TIMEOUT_MILLIS = 5000;
 
     protected Connection connection;
     protected RestClient client;
-    private final Duration queryTimeout;
     protected ResultSet resultSet;
     protected long maxRows = 0;
     protected int fetchSize = 0;
@@ -54,13 +51,11 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
     public JdbcStatement(JdbcConnection connection) {
         this.connection = connection;
         this.client = connection.getClient();
-        this.queryTimeout = connection.getQueryTimeout();
     }
 
     public JdbcStatement(JdbcConnection connection, int rsType, int rsConcurrency, int rsHoldability) throws SQLException {
         this.connection = connection;
         this.client = connection.getClient();
-        this.queryTimeout = connection.getQueryTimeout();
 
         if (rsType != ResultSet.TYPE_FORWARD_ONLY) {
             throw new SQLFeatureNotSupportedException("rsType supports only ResultSet.TYPE_FORWARD_ONLY");
@@ -192,26 +187,18 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
     }
 
     /**
-     * Runs the query and reads its pages until the last one, or until {@link #MAX_ROWS} or {@code maxRows} rows. All pages
-     * together must arrive within the query timeout.
+     * Runs the query and reads its pages until the last one, or until {@link #MAX_ROWS} or {@code maxRows} rows.
      */
     protected void execute(BoundSql query) throws SQLException {
-        long deadline = System.nanoTime() + queryTimeout.toNanos();
         boolean limitedByCaller = maxRows > 0 && maxRows <= MAX_ROWS;
         int limit = limitedByCaller ? (int) maxRows : MAX_ROWS;
         String sql = query.getParams().isEmpty() ? query.getSql() : query.getSql() + "; parameters: " + query.getParams();
 
-        SqlResponseResults results = fetchPage(firstPageBody(query), queryTimeout, sql);
+        SqlResponseResults results = fetchPage(firstPageBody(query), sql);
         List<List<Object>> rows = results.getRows();
         String cursor = results.getCursor();
         for (int page = 2; cursor != null && rows.size() < limit; page++) {
-            String description = sql + "; page: " + page;
-            Duration remaining = Duration.ofNanos(deadline - System.nanoTime());
-            if (remaining.toMillis() <= 0) {
-                throw new SQLTimeoutException("The results didn't arrive within " + timeoutText() + "; SQL: " + description,
-                    "HYT00");
-            }
-            SqlResponseResults next = fetchPage(MAPPER.createObjectNode().put("cursor", cursor), remaining, description);
+            SqlResponseResults next = fetchPage(MAPPER.createObjectNode().put("cursor", cursor), sql + "; page: " + page);
             rows.addAll(next.getRows());
             cursor = next.getCursor();
         }
@@ -241,18 +228,12 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
         return body;
     }
 
-    private SqlResponseResults fetchPage(ObjectNode body, Duration timeout, String sql) throws SQLException {
-        // Elasticsearch applies this to each search it runs for the request, not to the request as a whole. The socket
-        // timeout limits the total wait.
-        body.put("request_timeout", timeout.toMillis() + "ms");
+    private SqlResponseResults fetchPage(ObjectNode body, String sql) throws SQLException {
         try {
-            return JdbcResultSet.parse(this.client.performRequest(post("/_sql", body, timeout)));
+            return JdbcResultSet.parse(this.client.performRequest(post("/_sql", body)));
         } catch (ResponseException e) {
             logger.log(Level.FINE, "Elasticsearch rejected: " + sql, e);
             throw toSqlException(e, sql);
-        } catch (SocketTimeoutException e) {
-            logger.log(Level.FINE, "No response from Elasticsearch: " + sql, e);
-            throw new SQLTimeoutException("No response from Elasticsearch within " + timeoutText() + "; SQL: " + sql, "HYT00", e);
         } catch (IOException e) {
             logger.log(Level.FINE, "Elasticsearch request failed: " + sql, e);
             throw new SQLTransientConnectionException("Could not reach Elasticsearch: " + e + "; SQL: " + sql, "08001", e);
@@ -261,27 +242,24 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
 
     /** Frees what the server keeps for the cursor. It expires by itself if this fails. */
     private void closeCursor(String cursor) {
+        Request request = post("/_sql/close", MAPPER.createObjectNode().put("cursor", cursor));
+        // Replaces the client's whole configuration, so the connect timeout is set here too.
+        request.setOptions(RequestOptions.DEFAULT.toBuilder().setRequestConfig(RequestConfig.custom()
+            .setConnectTimeout(RestClientBuilder.DEFAULT_CONNECT_TIMEOUT_MILLIS)
+            .setSocketTimeout(CLOSE_TIMEOUT_MILLIS)
+            .build()));
         try {
-            this.client.performRequest(post("/_sql/close", MAPPER.createObjectNode().put("cursor", cursor), CLOSE_TIMEOUT));
+            this.client.performRequest(request);
         } catch (IOException | RuntimeException e) {
             logger.log(Level.FINE, "Could not close the cursor", e);
         }
     }
 
-    private static Request post(String endpoint, ObjectNode body, Duration timeout) {
+    private static Request post(String endpoint, ObjectNode body) {
         Request request = new Request("POST", endpoint);
         request.addParameter("format", "json");
         request.setJsonEntity(body.toString());
-        // Replaces the client's whole configuration, so the connect timeout is set here too.
-        request.setOptions(RequestOptions.DEFAULT.toBuilder().setRequestConfig(RequestConfig.custom()
-            .setConnectTimeout(RestClientBuilder.DEFAULT_CONNECT_TIMEOUT_MILLIS)
-            .setSocketTimeout((int) timeout.toMillis())
-            .build()));
         return request;
-    }
-
-    private String timeoutText() {
-        return "the queryTimeout of " + queryTimeout.toMillis() + " ms";
     }
 
     /**
@@ -321,7 +299,7 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
         }
 
         if (timedOut) {
-            return new SQLTimeoutException("Elasticsearch stopped the query: a search took longer than the queryTimeout; SQL: " + sql,
+            return new SQLTimeoutException("Elasticsearch stopped the query: a search took longer than the server's time limit; SQL: " + sql,
                 "HYT00", status, e);
         }
         String message = "Elasticsearch rejected the query (HTTP " + status + "): " + detail + "; SQL: " + sql;

@@ -107,7 +107,7 @@ class JdbcPagingTest {
             }
         });
         server.start();
-        connection = connect("");
+        connection = new JdbcConnection("jdbc:elastic://127.0.0.1:" + server.getAddress().getPort(), new Properties());
         logger.addHandler(warningCollector);
     }
 
@@ -118,10 +118,6 @@ class JdbcPagingTest {
         connection.close();
         server.stop(0);
         executor.shutdownNow();
-    }
-
-    private JdbcConnection connect(String options) throws SQLException {
-        return new JdbcConnection("jdbc:elastic://127.0.0.1:" + server.getAddress().getPort() + options, new Properties());
     }
 
     /** Queues a page with the numbers from (inclusive) to (exclusive). */
@@ -161,7 +157,7 @@ class JdbcPagingTest {
         assertEquals(SQL, requests.get(0).path("query").asText());
         assertEquals("c1", requests.get(1).path("cursor").asText());
         assertEquals("c2", requests.get(2).path("cursor").asText());
-        assertEquals(List.of("cursor", "request_timeout"), fields(requests.get(1)));
+        assertEquals(List.of("cursor"), fields(requests.get(1)));
         assertTrue(closeRequests.isEmpty());
         assertTrue(warnings.isEmpty(), warnings.toString());
     }
@@ -307,37 +303,6 @@ class JdbcPagingTest {
     }
 
     @Test
-    void theTimeoutCoversAllPages() throws Exception {
-        try (JdbcConnection limited = connect("?queryTimeout=3s")) {
-            Statement st = limited.createStatement();
-            page(COLUMNS, 0, 1000, "c1", 1000);
-            page("", 1000, 2000, "c2", 30000);
-            long start = System.nanoTime();
-
-            SQLTimeoutException e = assertThrows(SQLTimeoutException.class, () -> st.executeQuery(SQL));
-
-            assertTrue(e.getMessage().contains("page: 2"), e.getMessage());
-            assertTrue(System.nanoTime() - start < 10_000_000_000L);
-            assertEquals("3000ms", requests.get(0).path("request_timeout").asText());
-            int remaining = Integer.parseInt(requests.get(1).path("request_timeout").asText().replace("ms", ""));
-            assertTrue(remaining > 0 && remaining <= 2000, "remaining: " + remaining);
-        }
-    }
-
-    @Test
-    void endlessPagesRunIntoTheTimeout() throws Exception {
-        try (JdbcConnection limited = connect("?queryTimeout=1s")) {
-            page(COLUMNS, 0, 0, "c", 0);
-            for (int i = 0; i < 100; i++) {
-                page("", 0, 0, "c", 100);
-            }
-
-            assertThrows(SQLTimeoutException.class, () -> limited.createStatement().executeQuery(SQL));
-            assertTrue(requests.size() < 30, "requests: " + requests.size());
-        }
-    }
-
-    @Test
     void tooManyRequestsIsTransient() throws Exception {
         replies.add(new Reply(429, "{\"error\":{\"type\":\"circuit_breaking_exception\",\"reason\":\"Data too large\"},"
             + "\"status\":429}", 0));
@@ -347,6 +312,18 @@ class JdbcPagingTest {
 
         assertTrue(e.getMessage().contains("Data too large"), e.getMessage());
         assertEquals(429, e.getErrorCode());
+    }
+
+    @Test
+    void queriesStoppedByElasticsearchAreTimeouts() throws Exception {
+        replies.add(new Reply(500, "{\"error\":{\"root_cause\":[{\"type\":\"query_phase_execution_exception\","
+            + "\"reason\":\"Time exceeded\"}],\"type\":\"search_phase_execution_exception\","
+            + "\"reason\":\"Partial shards failure\",\"phase\":\"query\"},\"status\":500}", 0));
+
+        SQLTimeoutException e = assertThrows(SQLTimeoutException.class,
+            () -> connection.createStatement().executeQuery(SQL));
+
+        assertTrue(e.getMessage().contains(SQL), e.getMessage());
     }
 
     private static List<String> fields(JsonNode node) {

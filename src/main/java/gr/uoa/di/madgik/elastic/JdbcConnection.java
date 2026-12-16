@@ -12,7 +12,6 @@ import org.elasticsearch.client.RestClientBuilder;
 
 import javax.net.ssl.SSLContext;
 import java.sql.*;
-import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.Executor;
 import java.util.concurrent.locks.ReentrantLock;
@@ -39,14 +38,11 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
 
     private Map<String, ClientInfoStatus> clientInfo;
 
-    private final Duration queryTimeout;
-
     public JdbcConnection(String url, Properties properties) throws SQLException {
         this(ConnectionUrl.parse(url), properties);
     }
 
     JdbcConnection(ConnectionUrl connectionUrl, Properties properties) throws SQLException {
-        this.queryTimeout = connectionUrl.getQueryTimeout();
         try {
             // TODO: refactor
             final CredentialsProvider credentialsProvider = new BasicCredentialsProvider();
@@ -66,7 +62,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
                         public RequestConfig.Builder customizeRequestConfig(
                                 RequestConfig.Builder requestConfigBuilder) {
                             return requestConfigBuilder
-                                    .setSocketTimeout((int) queryTimeout.toMillis());
+                                    .setSocketTimeout(0);
                         }
                     }
             );
@@ -96,10 +92,6 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
      */
     public RestClient getClient() {
         return client;
-    }
-
-    Duration getQueryTimeout() {
-        return queryTimeout;
     }
 
     /**
