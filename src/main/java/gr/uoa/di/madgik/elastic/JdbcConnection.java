@@ -7,6 +7,7 @@ import org.apache.http.client.config.RequestConfig;
 import org.apache.http.conn.ssl.NoopHostnameVerifier;
 import org.apache.http.impl.client.BasicCredentialsProvider;
 import org.apache.http.impl.nio.client.HttpAsyncClientBuilder;
+import org.apache.http.impl.nio.reactor.IOReactorConfig;
 import org.elasticsearch.client.RestClient;
 import org.elasticsearch.client.RestClientBuilder;
 
@@ -28,7 +29,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
 
     private final ReentrantLock lock = new ReentrantLock();
 
-    private RestClient client;
+    private volatile RestClient client;
     private Map<String, Class<?>> typeMap = new HashMap<>();
 
     private String catalog = null;
@@ -71,6 +72,12 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
                         @Override
                         public HttpAsyncClientBuilder customizeHttpClient(HttpAsyncClientBuilder httpClientBuilder) {
                             return httpClientBuilder
+                                    .setDefaultIOReactorConfig(IOReactorConfig.custom()
+                                            // A connection sends one request at a time; the default is one thread per CPU.
+                                            .setIoThreadCount(1)
+                                            // Ends the wait for an answer when the network connection is dead.
+                                            .setSoKeepAlive(true)
+                                            .build())
                                     .setDefaultCredentialsProvider(credentialsProvider)
                                     .setSSLContext(sslContext)
                                     .setSSLHostnameVerifier(NoopHostnameVerifier.INSTANCE);
@@ -193,19 +200,19 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     /**
      * <p><b>Unsupported Operation.</b></p>
      *
-     * @return the database meta data
+     * @throws SQLFeatureNotSupportedException always, unless the connection is closed
      * @throws SQLException if the connection is closed
      */
     @Override
     public DatabaseMetaData getMetaData() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("Database metadata is not supported");
     }
 
     /**
      * Closes this connection. All open statements, prepared statements and
      * result sets that where created by this connection become invalid after
-     * calling this method.
+     * calling this method. Closing a closed connection does nothing.
      *
      * @throws SQLException if there is a problem when closing the connection
      */
@@ -213,7 +220,9 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     public void close() throws SQLException {
         lock();
         try {
-            client.close();
+            if (client != null) {
+                client.close();
+            }
         } catch (Throwable e) {
             throw logAndConvert(e);
         } finally {
