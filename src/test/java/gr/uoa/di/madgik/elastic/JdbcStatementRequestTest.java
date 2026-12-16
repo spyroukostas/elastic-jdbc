@@ -60,7 +60,8 @@ class JdbcStatementRequestTest {
 
         JsonNode body = new ObjectMapper().readTree(requestBody);
         assertEquals(sql, body.path("query").asText());
-        assertEquals(1, body.size(), "only the query is sent: " + body);
+        assertEquals("300000ms", body.path("request_timeout").asText());
+        assertEquals(2, body.size(), "nothing else is sent: " + body);
     }
 
     @Test

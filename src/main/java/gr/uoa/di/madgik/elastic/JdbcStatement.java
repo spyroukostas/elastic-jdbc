@@ -11,8 +11,10 @@ import org.elasticsearch.client.ResponseException;
 import org.elasticsearch.client.RestClient;
 
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.sql.*;
+import java.time.Duration;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -23,6 +25,7 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
 
     protected Connection connection;
     protected RestClient client;
+    private final Duration queryTimeout;
     protected ResultSet resultSet;
     protected long maxRows = 0;
     protected int fetchSize = 0;
@@ -33,11 +36,13 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
     public JdbcStatement(JdbcConnection connection) {
         this.connection = connection;
         this.client = connection.getClient();
+        this.queryTimeout = connection.getQueryTimeout();
     }
 
     public JdbcStatement(JdbcConnection connection, int rsType, int rsConcurrency, int rsHoldability) throws SQLException {
         this.connection = connection;
         this.client = connection.getClient();
+        this.queryTimeout = connection.getQueryTimeout();
 
         if (rsType != ResultSet.TYPE_FORWARD_ONLY) {
             throw new SQLFeatureNotSupportedException("rsType supports only ResultSet.TYPE_FORWARD_ONLY");
@@ -175,6 +180,10 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
         } catch (ResponseException e) {
             logger.log(Level.FINE, "Elasticsearch rejected: " + sql, e);
             throw toSqlException(e, sql);
+        } catch (SocketTimeoutException e) {
+            logger.log(Level.FINE, "No response from Elasticsearch: " + sql, e);
+            throw new SQLTimeoutException("No response from Elasticsearch within the queryTimeout of "
+                + queryTimeout.toMillis() + " ms; SQL: " + sql, "HYT00", e);
         } catch (IOException e) {
             logger.log(Level.FINE, "Elasticsearch request failed: " + sql, e);
             throw new SQLTransientConnectionException("Could not reach Elasticsearch: " + e + "; SQL: " + sql, "08001", e);
@@ -182,17 +191,21 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
         this.resultSet = new JdbcResultSet(this, response);
     }
 
-    private static String requestBody(BoundSql query) {
+    private String requestBody(BoundSql query) {
         ObjectNode body = MAPPER.createObjectNode().put("query", query.getSql());
         if (!query.getParams().isEmpty()) {
             body.set("params", MAPPER.valueToTree(query.getParams()));
         }
+        // Elasticsearch applies this to each search it runs for the query, not to the query as a whole. The socket timeout
+        // limits the total wait.
+        body.put("request_timeout", queryTimeout.toMillis() + "ms");
         return body.toString();
     }
 
     /**
      * Turns an Elasticsearch error response into an SQLException carrying the error type and reason:
-     * 400 is a syntax/verification error, 401/403 an authorization error.
+     * 400 is a syntax/verification error, 401/403 an authorization error. A query that ran out of time is reported by
+     * Elasticsearch as a shard failure with the reason "Time exceeded".
      */
     static SQLException toSqlException(ResponseException e, String sql) {
         Response response = e.getResponse();
@@ -207,9 +220,13 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
         }
 
         String detail = body;
+        boolean timedOut = false;
         try {
             JsonNode error = MAPPER.readTree(body).path("error");
             if (error.isObject()) {
+                for (JsonNode cause : error.path("root_cause")) {
+                    timedOut |= "Time exceeded".equals(cause.path("reason").asText());
+                }
                 JsonNode source = error.hasNonNull("reason") ? error : error.path("root_cause").path(0);
                 if (source.hasNonNull("reason")) {
                     detail = source.path("type").asText("error") + ": " + source.path("reason").asText();
@@ -221,6 +238,10 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
             // not JSON: keep the raw body
         }
 
+        if (timedOut) {
+            return new SQLTimeoutException("Elasticsearch stopped the query: a search took longer than the queryTimeout; SQL: " + sql,
+                "HYT00", status, e);
+        }
         String message = "Elasticsearch rejected the query (HTTP " + status + "): " + detail + "; SQL: " + sql;
         if (status == 400) {
             return new SQLSyntaxErrorException(message, "42000", e);

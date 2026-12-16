@@ -1,6 +1,5 @@
 package gr.uoa.di.madgik.elastic;
 
-import org.apache.http.HttpHost;
 import org.apache.http.auth.AuthScope;
 import org.apache.http.auth.UsernamePasswordCredentials;
 import org.apache.http.client.CredentialsProvider;
@@ -13,6 +12,7 @@ import org.elasticsearch.client.RestClientBuilder;
 
 import javax.net.ssl.SSLContext;
 import java.sql.*;
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.Executor;
 import java.util.concurrent.locks.ReentrantLock;
@@ -39,7 +39,14 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
 
     private Map<String, ClientInfoStatus> clientInfo;
 
+    private final Duration queryTimeout;
+
     public JdbcConnection(String url, Properties properties) throws SQLException {
+        this(ConnectionUrl.parse(url), properties);
+    }
+
+    JdbcConnection(ConnectionUrl connectionUrl, Properties properties) throws SQLException {
+        this.queryTimeout = connectionUrl.getQueryTimeout();
         try {
             // TODO: refactor
             final CredentialsProvider credentialsProvider = new BasicCredentialsProvider();
@@ -49,21 +56,17 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
                 credentialsProvider.setCredentials(AuthScope.ANY, new UsernamePasswordCredentials(username, password));
             }
 
-            String elasticUrl = url.split("//", 2)[1]; // get url without jdbc// prefix
-            elasticUrl = elasticUrl.startsWith("http") ? elasticUrl : "http://" + elasticUrl;
-            HttpHost httpHost = HttpHost.create(elasticUrl);
-
             SSLContext sslContext = SSLContext.getInstance("TLS");
             sslContext.init(null, null, null);
 
-            RestClientBuilder builder = RestClient.builder(httpHost);
+            RestClientBuilder builder = RestClient.builder(connectionUrl.getHost());
             builder.setRequestConfigCallback(
                     new RestClientBuilder.RequestConfigCallback() {
                         @Override
                         public RequestConfig.Builder customizeRequestConfig(
                                 RequestConfig.Builder requestConfigBuilder) {
                             return requestConfigBuilder
-                                    .setSocketTimeout(0);
+                                    .setSocketTimeout((int) queryTimeout.toMillis());
                         }
                     }
             );
@@ -80,7 +83,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
             );
             RestClient restClient = builder.build();
 
-            logger.fine("Connected to: " + url);
+            logger.fine("Connected to: " + connectionUrl.getHost());
             client = restClient;
 
         } catch (Exception e) {
@@ -93,6 +96,10 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
      */
     public RestClient getClient() {
         return client;
+    }
+
+    Duration getQueryTimeout() {
+        return queryTimeout;
     }
 
     /**
@@ -945,7 +952,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
      * @return the SQL exception object
      */
     protected SQLException logAndConvert(Throwable ex) {
-        SQLException e = new SQLException("", ex);
+        SQLException e = new SQLException(ex.toString(), ex);
         logger.severe(e.getMessage());
         return e;
     }
