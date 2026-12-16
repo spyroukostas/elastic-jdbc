@@ -6,6 +6,7 @@ public class SqlResponseResults {
 
     List<ColumnInfo> columns;
     List<List<Object>> rows;
+    String cursor;
 
     public SqlResponseResults() {
     }
@@ -25,6 +26,16 @@ public class SqlResponseResults {
 
     public SqlResponseResults setRows(List<List<Object>> rows) {
         this.rows = rows;
+        return this;
+    }
+
+    /** Identifies the next page; null when this is the last one. */
+    public String getCursor() {
+        return cursor;
+    }
+
+    public SqlResponseResults setCursor(String cursor) {
+        this.cursor = cursor;
         return this;
     }
 }

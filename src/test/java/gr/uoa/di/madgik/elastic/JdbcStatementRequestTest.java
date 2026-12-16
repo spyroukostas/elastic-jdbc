@@ -87,7 +87,7 @@ class JdbcStatementRequestTest {
     @Test
     void readsUtf8RowsAndIgnoresOtherResponseFields() throws Exception {
         responseBody = "{\"columns\":[{\"name\":\"x\",\"type\":\"keyword\"}],\"rows\":[[\"" + GREEK + "\"]],"
-            + "\"cursor\":\"abc\"}";
+            + "\"unknown\":\"abc\"}";
 
         ResultSet rs = connection.createStatement().executeQuery("SELECT x FROM t");
 

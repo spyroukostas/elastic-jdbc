@@ -45,19 +45,21 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
         this.rowsIterator = rsRows.iterator();
     }
 
-    public JdbcResultSet(JdbcStatement statement, Response response) throws SQLException {
+    JdbcResultSet(JdbcStatement statement, SqlResponseResults results) throws SQLException {
         this.mapper.configure(SerializationFeature.FAIL_ON_EMPTY_BEANS, false);
         this.statement = statement;
         this.fetchSize = statement.getFetchSize();
+        this.rsColumns = new ResultSetColumns(results.getColumns().toArray(new ColumnInfo[0]));
+        this.rsRows = results.getRows();
+        this.rowsIterator = this.rsRows.iterator();
+        this.rsMetadata = new JdbcResultSetMetaData(rsColumns);
+    }
+
+    /** Reads one page of results. Only the first page of a query has columns. */
+    static SqlResponseResults parse(Response response) throws SQLException {
         // Jackson detects the encoding from the bytes, independently of the platform's default charset.
         try (InputStream content = response.getEntity().getContent()) {
-            SqlResponseResults results = RESPONSE_MAPPER.readValue(content, SqlResponseResults.class);
-
-            this.rsColumns = new ResultSetColumns(results.getColumns().toArray(new ColumnInfo[0]));
-            this.rsRows = results.getRows();
-            this.rowsIterator = this.rsRows.iterator();
-            this.rsMetadata = new JdbcResultSetMetaData(rsColumns);
-
+            return RESPONSE_MAPPER.readValue(content, SqlResponseResults.class);
         } catch (Exception e) {
             logger.severe(e.getMessage());
             throw new SQLException("failed to parse response", e);
