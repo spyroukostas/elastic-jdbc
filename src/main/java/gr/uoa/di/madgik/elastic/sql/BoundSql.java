@@ -78,6 +78,7 @@ public final class BoundSql {
         return new BoundSql(result.toString(), params);
     }
 
+    /** Clients send the text "null" to filter on missing values, so it must not be compared as ordinary text. */
     private static boolean isNull(Object value) {
         return value == null || "null".equals(value);
     }

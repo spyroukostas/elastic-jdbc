@@ -69,6 +69,8 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
                         @Override
                         public RequestConfig.Builder customizeRequestConfig(
                                 RequestConfig.Builder requestConfigBuilder) {
+                            // No limit: some aggregations run for several minutes, and a client-side timeout doesn't
+                            // reliably stop them on the server.
                             return requestConfigBuilder
                                     .setSocketTimeout(0);
                         }
