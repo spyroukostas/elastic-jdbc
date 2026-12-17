@@ -92,6 +92,18 @@ class JdbcStatementErrorTest {
     }
 
     @Test
+    void jsonThatIsNotAnSqlResultIsReported() throws Exception {
+        for (String body : new String[]{"{}", "null", "{\"rows\":[]}", "{\"columns\":[]}"}) {
+            Statement st = serve(200, "application/json", body).createStatement();
+
+            SQLException e = assertThrows(SQLException.class, () -> st.executeQuery(SQL), body);
+
+            assertTrue(e.getMessage().contains("not an Elasticsearch SQL result"), e.getMessage());
+            tearDown();
+        }
+    }
+
+    @Test
     void unreachableServerIsATransientConnectionError() throws Exception {
         Statement st = serve(200, "application/json", "{}").createStatement();
         server.stop(0);

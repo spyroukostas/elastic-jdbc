@@ -10,9 +10,12 @@ import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -75,6 +78,35 @@ class JdbcConnectionTest {
             started.removeAll(before);
             assertEquals(1, started.size(), started.toString());
         }
+    }
+
+    @Test
+    void redirectsAreNotFollowed() throws Exception {
+        List<String> authorizations = new CopyOnWriteArrayList<>();
+        AtomicInteger redirected = new AtomicInteger();
+        server.createContext("/other", exchange -> {
+            redirected.incrementAndGet();
+            exchange.sendResponseHeaders(401, -1);
+            exchange.close();
+        });
+        server.createContext("/_sql", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            authorizations.add(String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
+            exchange.getResponseHeaders().add("Location", "http://localhost:" + server.getAddress().getPort() + "/other");
+            exchange.sendResponseHeaders(303, -1);
+            exchange.close();
+        });
+        Properties credentials = new Properties();
+        credentials.setProperty("user", "user");
+        credentials.setProperty("password", "secret");
+
+        try (JdbcConnection connection = new JdbcConnection("jdbc:elastic://127.0.0.1:" + server.getAddress().getPort(), credentials)) {
+            SQLException e = assertThrows(SQLException.class, () -> connection.createStatement().executeQuery("SELECT x FROM t"));
+            assertEquals(303, e.getErrorCode());
+        }
+        assertEquals(1, authorizations.size());
+        assertTrue(authorizations.get(0).startsWith("Basic "), authorizations.toString());
+        assertEquals(0, redirected.get());
     }
 
     private static Set<Thread> ioThreads() {

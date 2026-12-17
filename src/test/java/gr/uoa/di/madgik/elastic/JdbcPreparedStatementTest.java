@@ -137,27 +137,20 @@ class JdbcPreparedStatementTest {
     }
 
     @Test
-    void comparisonsWithNullTextBecomeIsNull() throws Exception {
-        assertSent(prepare("SELECT x FROM t WHERE a=? AND b=? AND c!=? AND d=?", "v", "null", "null", "w"),
-            "SELECT x FROM t WHERE a=? AND b IS NULL  AND c IS NOT NULL  AND d=?", "[\"v\",\"w\"]");
-        assertSent(prepare("SELECT x FROM t WHERE (a = ? OR b != ?)", "null", "null"),
-            "SELECT x FROM t WHERE (a  IS NULL  OR b  IS NOT NULL )", "");
+    void nullTextIsAnOrdinaryValue() throws Exception {
+        String sql = "SELECT x FROM t WHERE a=? AND b!=? AND c>=? AND d IN (?,?) AND e LIKE ?";
+
+        assertSent(prepare(sql, "null", "null", "null", "null", "b", "null"), sql,
+            "[\"null\",\"null\",\"null\",\"null\",\"b\",\"null\"]");
     }
 
     @Test
-    void comparisonsWithNullBecomeIsNull() throws Exception {
-        PreparedStatement ps = prepare("SELECT x FROM t WHERE a=? AND b=?", (Object) null);
+    void nullIsSentAsAValue() throws Exception {
+        String sql = "SELECT x FROM t WHERE a = ? AND b != ? AND c=?";
+        PreparedStatement ps = prepare(sql, null, null, "v");
         ps.setNull(2, Types.VARCHAR);
 
-        assertSent(ps, "SELECT x FROM t WHERE a IS NULL  AND b IS NULL ", "");
-    }
-
-    @Test
-    void nullTextElsewhereIsAnOrdinaryValue() throws Exception {
-        String sql = "SELECT x FROM t WHERE a>=? AND b<=? AND c IN (?,?) AND d LIKE ?";
-
-        assertSent(prepare(sql, "null", "null", "null", "b", "null"), sql,
-            "[\"null\",\"null\",\"null\",\"b\",\"null\"]");
+        assertSent(ps, sql, "[null,null,\"v\"]");
     }
 
     @Test
@@ -184,9 +177,9 @@ class JdbcPreparedStatementTest {
     @Test
     void statementsCanBeReused() throws Exception {
         String sql = "SELECT x FROM t WHERE a=? AND b=?";
-        PreparedStatement ps = prepare(sql, "null", "b");
+        PreparedStatement ps = prepare(sql, null, "b");
 
-        assertSent(ps, "SELECT x FROM t WHERE a IS NULL  AND b=?", "[\"b\"]");
+        assertSent(ps, sql, "[null,\"b\"]");
         ps.setObject(1, "a");
         assertSent(ps, sql, "[\"a\",\"b\"]");
     }

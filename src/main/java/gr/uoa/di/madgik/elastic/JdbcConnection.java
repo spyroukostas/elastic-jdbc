@@ -1,13 +1,17 @@
 package gr.uoa.di.madgik.elastic;
 
+import org.apache.http.HttpRequest;
+import org.apache.http.HttpResponse;
 import org.apache.http.auth.AuthScope;
 import org.apache.http.auth.UsernamePasswordCredentials;
 import org.apache.http.client.CredentialsProvider;
 import org.apache.http.client.config.RequestConfig;
 import org.apache.http.conn.ssl.NoopHostnameVerifier;
 import org.apache.http.impl.client.BasicCredentialsProvider;
+import org.apache.http.impl.client.DefaultRedirectStrategy;
 import org.apache.http.impl.nio.client.HttpAsyncClientBuilder;
 import org.apache.http.impl.nio.reactor.IOReactorConfig;
+import org.apache.http.protocol.HttpContext;
 import org.elasticsearch.client.RestClient;
 import org.elasticsearch.client.RestClientBuilder;
 
@@ -50,18 +54,23 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
             if (properties.containsKey("user") && properties.containsKey("password")) {
                 String username = properties.getProperty("user");
                 String password = properties.getProperty("password");
-                credentialsProvider.setCredentials(AuthScope.ANY, new UsernamePasswordCredentials(username, password));
+                credentialsProvider.setCredentials(new AuthScope(connectionUrl.getHost()), new UsernamePasswordCredentials(username, password));
             }
 
             SSLContext sslContext = SSLContext.getInstance("TLS");
             sslContext.init(null, null, null);
 
             RestClientBuilder builder = RestClient.builder(connectionUrl.getHost());
+            if (!connectionUrl.getPath().isEmpty()) {
+                builder.setPathPrefix(connectionUrl.getPath());
+            }
             builder.setRequestConfigCallback(
                     new RestClientBuilder.RequestConfigCallback() {
                         @Override
                         public RequestConfig.Builder customizeRequestConfig(
                                 RequestConfig.Builder requestConfigBuilder) {
+                            // No limit: some aggregations run for several minutes, and a client-side timeout doesn't
+                            // reliably stop them on the server.
                             return requestConfigBuilder
                                     .setSocketTimeout(0);
                         }
@@ -71,6 +80,9 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
                     new RestClientBuilder.HttpClientConfigCallback() {
                         @Override
                         public HttpAsyncClientBuilder customizeHttpClient(HttpAsyncClientBuilder httpClientBuilder) {
+                            if (!connectionUrl.isVerifyHostname()) {
+                                httpClientBuilder.setSSLHostnameVerifier(NoopHostnameVerifier.INSTANCE);
+                            }
                             return httpClientBuilder
                                     .setDefaultIOReactorConfig(IOReactorConfig.custom()
                                             // A connection sends one request at a time; the default is one thread per CPU.
@@ -78,15 +90,21 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
                                             // Ends the wait for an answer when the network connection is dead.
                                             .setSoKeepAlive(true)
                                             .build())
+                                    // A redirect could lead to another host, and turns a POST into a GET.
+                                    .setRedirectStrategy(new DefaultRedirectStrategy() {
+                                        @Override
+                                        public boolean isRedirected(HttpRequest request, HttpResponse response, HttpContext context) {
+                                            return false;
+                                        }
+                                    })
                                     .setDefaultCredentialsProvider(credentialsProvider)
-                                    .setSSLContext(sslContext)
-                                    .setSSLHostnameVerifier(NoopHostnameVerifier.INSTANCE);
+                                    .setSSLContext(sslContext);
                         }
                     }
             );
             RestClient restClient = builder.build();
 
-            logger.fine("Connected to: " + connectionUrl.getHost());
+            logger.fine("Connected to: " + connectionUrl.getHost() + connectionUrl.getPath());
             client = restClient;
 
         } catch (Exception e) {
@@ -133,7 +151,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
      */
     private void checkClosed() throws SQLException {
         if (isClosed()) {
-            throw new SQLException("Connection has been closed.");
+            throw new SQLException("Connection has been closed.", "08003");
         }
     }
 
@@ -162,7 +180,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     public Statement createStatement(int resultSetType,
                                      int resultSetConcurrency) throws SQLException {
         checkClosed();
-        return new JdbcStatement(this, resultSetType, resultSetConcurrency, ResultSet.CLOSE_CURSORS_AT_COMMIT);
+        return new JdbcStatement(this, resultSetType, resultSetConcurrency, holdability);
     }
 
     /**
@@ -220,33 +238,35 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     public void close() throws SQLException {
         lock();
         try {
-            if (client != null) {
-                client.close();
+            RestClient closing = client;
+            // Cleared first, so a query that fails because of this call sees a closed connection.
+            client = null;
+            if (closing != null) {
+                closing.close();
             }
         } catch (Throwable e) {
             throw logAndConvert(e);
         } finally {
-            client = null;
             unlock();
         }
     }
 
     /**
-     * Switches auto commit on or off.
+     * Accepts only auto commit on.
      *
      * @param autoCommit true for auto commit on, false for off
+     * @throws SQLFeatureNotSupportedException if auto commit is switched off
      * @throws SQLException if the connection is closed
      */
     @Override
     public void setAutoCommit(boolean autoCommit) throws SQLException {
         checkClosed();
+        if (!autoCommit) {
+            throw new SQLFeatureNotSupportedException("Cannot disable auto-commit");
+        }
+        lock();
         try {
-            if (!autoCommit) {
-                throw new SQLFeatureNotSupportedException("Cannot disable auto-commit");
-            }
-            this.autoCommit = autoCommit;
-        } catch (Exception e) {
-            throw logAndConvert(e);
+            this.autoCommit = true;
         } finally {
             unlock();
         }

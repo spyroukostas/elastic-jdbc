@@ -49,6 +49,9 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
         this.mapper.configure(SerializationFeature.FAIL_ON_EMPTY_BEANS, false);
         this.statement = statement;
         this.fetchSize = statement.getFetchSize();
+        if (results.getColumns() == null) {
+            throw notAnSqlResult();
+        }
         this.rsColumns = new ResultSetColumns(results.getColumns().toArray(new ColumnInfo[0]));
         this.rsRows = results.getRows();
         this.rowsIterator = this.rsRows.iterator();
@@ -58,12 +61,21 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
     /** Reads one page of results. Only the first page of a query has columns. */
     static SqlResponseResults parse(Response response) throws SQLException {
         // Jackson detects the encoding from the bytes, independently of the platform's default charset.
+        SqlResponseResults results;
         try (InputStream content = response.getEntity().getContent()) {
-            return RESPONSE_MAPPER.readValue(content, SqlResponseResults.class);
+            results = RESPONSE_MAPPER.readValue(content, SqlResponseResults.class);
         } catch (Exception e) {
             logger.severe(e.getMessage());
             throw new SQLException("failed to parse response", e);
         }
+        if (results == null || results.getRows() == null) {
+            throw notAnSqlResult();
+        }
+        return results;
+    }
+
+    private static SQLException notAnSqlResult() {
+        return new SQLException("The response is not an Elasticsearch SQL result; check the host and path in the URL");
     }
 
     /**
@@ -98,7 +110,7 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
         if (!closed) {
             closed = true;
             if (statement != null) {
-                statement.closeOnCompletion();
+                statement.resultSetClosed(this);
             }
             rowsIterator = null;
         }

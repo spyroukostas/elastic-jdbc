@@ -41,6 +41,7 @@ class JdbcPagingTest {
     private final Queue<Reply> replies = new ConcurrentLinkedQueue<>();
     private final List<JsonNode> requests = new CopyOnWriteArrayList<>();
     private final List<JsonNode> closeRequests = new CopyOnWriteArrayList<>();
+    private final List<String> paths = new CopyOnWriteArrayList<>();
     private final List<String> warnings = new CopyOnWriteArrayList<>();
     private final CountDownLatch testEnd = new CountDownLatch(1);
     private final Logger logger = Logger.getLogger(JdbcStatement.class.getName());
@@ -87,7 +88,8 @@ class JdbcPagingTest {
         server.createContext("/", exchange -> {
             JsonNode request = mapper.readTree(exchange.getRequestBody().readAllBytes());
             Reply reply;
-            if (exchange.getRequestURI().getPath().equals("/_sql/close")) {
+            paths.add(exchange.getRequestURI().getPath());
+            if (exchange.getRequestURI().getPath().endsWith("/_sql/close")) {
                 closeRequests.add(request);
                 reply = new Reply(closeStatus, "{\"succeeded\":true}", closeHangs ? 60000 : 0);
             } else {
@@ -160,6 +162,20 @@ class JdbcPagingTest {
         assertEquals(List.of("cursor"), fields(requests.get(1)));
         assertTrue(closeRequests.isEmpty());
         assertTrue(warnings.isEmpty(), warnings.toString());
+    }
+
+    @Test
+    void everyRequestUsesThePathOfTheUrl() throws Exception {
+        String url = "jdbc:elastic://127.0.0.1:" + server.getAddress().getPort() + "/elastic/";
+        try (JdbcConnection behindProxy = new JdbcConnection(url, new Properties())) {
+            Statement st = behindProxy.createStatement();
+            st.setMaxRows(1500);
+            firstPage(1000, "c1");
+            nextPage(1000, 2000, "c2");
+
+            assertRows(1500, st.executeQuery(SQL));
+        }
+        assertEquals(List.of("/elastic/_sql", "/elastic/_sql", "/elastic/_sql/close"), paths);
     }
 
     @Test
@@ -252,13 +268,38 @@ class JdbcPagingTest {
     }
 
     @Test
-    void maxRowsAboveTheMaximumDoesNotRaiseIt() throws Exception {
+    void maxRowsRaisesTheDefaultLimit() throws Exception {
         Statement st = connection.createStatement();
         st.setMaxRows(20000);
         firstPage(10000, "c1");
+        nextPage(10000, 20000, "c2");
+        assertRows(20000, st.executeQuery(SQL));
+        assertEquals(1, closeRequests.size());
 
+        st.setMaxRows(25000);
+        firstPage(10000, "c1");
+        nextPage(10000, 20000, "c2");
+        nextPage(20000, 30000, null);
+        assertRows(25000, st.executeQuery(SQL));
+        assertTrue(warnings.isEmpty(), warnings.toString());
+
+        st.setMaxRows(0);
+        firstPage(10000, "c1");
         assertRows(10000, st.executeQuery(SQL));
         assertEquals(1, warnings.size());
+    }
+
+    @Test
+    void maxRowsAboveTheIntegerRangeReadsEverything() throws Exception {
+        Statement st = connection.createStatement();
+        st.setLargeMaxRows(5_000_000_000L);
+        assertEquals(5_000_000_000L, st.getLargeMaxRows());
+        assertEquals(Integer.MAX_VALUE, st.getMaxRows());
+
+        firstPage(10000, "c1");
+        nextPage(10000, 12000, null);
+        assertRows(12000, st.executeQuery(SQL));
+        assertTrue(warnings.isEmpty(), warnings.toString());
     }
 
     @Test
