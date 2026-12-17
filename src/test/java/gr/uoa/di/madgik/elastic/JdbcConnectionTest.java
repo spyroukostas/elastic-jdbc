@@ -4,20 +4,29 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.elasticsearch.client.RestClient;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.sql.DriverManager;
 import java.sql.SQLClientInfoException;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -70,15 +79,106 @@ class JdbcConnectionTest {
     }
 
     @Test
-    void eachConnectionUsesOneIoThread() throws Exception {
+    void connectionsWithTheSameSettingsShareOneClient() throws Exception {
         Set<Thread> before = ioThreads();
-        try (JdbcConnection connection = connect()) {
-            connection.createStatement().executeQuery("SELECT x FROM t");
+        JdbcConnection first = connect();
+        JdbcConnection second = connect();
+        assertSame(first.getClient(), second.getClient());
+        first.createStatement().executeQuery("SELECT x FROM t");
+        second.createStatement().executeQuery("SELECT x FROM t");
 
-            Set<Thread> started = ioThreads();
-            started.removeAll(before);
-            assertEquals(1, started.size(), started.toString());
+        Set<Thread> started = ioThreads();
+        started.removeAll(before);
+        assertEquals(1, started.size(), started.toString());
+
+        first.close();
+        first.close();
+        second.createStatement().executeQuery("SELECT x FROM t");
+
+        RestClient closed = second.getClient();
+        second.close();
+        assertFalse(closed.isRunning());
+        try (JdbcConnection third = connect()) {
+            assertNotSame(closed, third.getClient());
+            third.createStatement().executeQuery("SELECT x FROM t");
         }
+    }
+
+    @Test
+    void otherCredentialsOrOptionsUseAnotherClient() throws Exception {
+        String url = "jdbc:elastic://127.0.0.1:" + server.getAddress().getPort();
+        Properties user = new Properties();
+        user.setProperty("user", "user");
+        user.setProperty("password", "one");
+        Properties otherPassword = new Properties();
+        otherPassword.setProperty("user", "user");
+        otherPassword.setProperty("password", "two");
+
+        try (JdbcConnection a = connect(); JdbcConnection b = new JdbcConnection(url, user);
+             JdbcConnection c = new JdbcConnection(url, otherPassword);
+             JdbcConnection d = new JdbcConnection(url + "/path", new Properties());
+             JdbcConnection e = new JdbcConnection(url + "?verifyHostname=false", new Properties())) {
+            assertEquals(5, Stream.of(a, b, c, d, e).map(JdbcConnection::getClient).distinct().count());
+        }
+    }
+
+    @Test
+    void aStoppedClientIsReplaced() throws Exception {
+        try (JdbcConnection first = connect()) {
+            first.getClient().close();
+            assertFalse(first.isValid(5));
+            assertThrows(SQLException.class, () -> first.createStatement().executeQuery("SELECT x FROM t"));
+
+            try (JdbcConnection second = connect()) {
+                assertTrue(second.isValid(5));
+                first.close();
+                assertTrue(second.isValid(5));
+                assertTrue(second.getClient().isRunning());
+            }
+        }
+    }
+
+    @Test
+    void moreThanTenQueriesRunAtTheSameTime() throws Exception {
+        int queries = 15;
+        CountDownLatch allReceived = new CountDownLatch(queries);
+        ExecutorService executor = Executors.newCachedThreadPool();
+        HttpServer parallel = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        parallel.setExecutor(executor);
+        parallel.createContext("/", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            allReceived.countDown();
+            try {
+                allReceived.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            exchange.sendResponseHeaders(500, -1);
+            exchange.close();
+        });
+        parallel.start();
+        List<JdbcConnection> connections = new ArrayList<>();
+        try {
+            for (int i = 0; i < queries; i++) {
+                JdbcConnection connection = new JdbcConnection("jdbc:elastic://127.0.0.1:" + parallel.getAddress().getPort(), new Properties());
+                connections.add(connection);
+                executor.submit(() -> connection.createStatement().executeQuery("SELECT x FROM t"));
+            }
+            assertTrue(allReceived.await(5, TimeUnit.SECONDS));
+        } finally {
+            for (JdbcConnection connection : connections) {
+                connection.close();
+            }
+            parallel.stop(0);
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void theDriverRegistersItself() {
+        assertTrue(ServiceLoader.load(java.sql.Driver.class).stream()
+            .anyMatch(provider -> provider.type() == Driver.class));
+        assertDoesNotThrow(() -> DriverManager.getConnection("jdbc:elastic://localhost").close());
     }
 
     @Test

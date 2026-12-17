@@ -1,5 +1,6 @@
 package gr.uoa.di.madgik.elastic;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -37,7 +38,6 @@ class OrderByAliasLiveIT {
             props.setProperty("password", System.getProperty("elastic.it.pass"));
         }
 
-        Class.forName("gr.uoa.di.madgik.elastic.Driver");
         String sql = "SELECT COUNT(DISTINCT p0.id), p0." + dim + " FROM " + table + " p0 "
                 + " GROUP BY p0." + dim + " ORDER BY COUNT(DISTINCT p0.id) DESC LIMIT 5";
 
@@ -46,12 +46,15 @@ class OrderByAliasLiveIT {
              ResultSet rs = st.executeQuery()) {
 
             assertNotNull(rs);
+            assertTrue(con.isValid(10));
+            String dimName = rs.getMetaData().getColumnName(2);
             int rows = 0;
             long prev = Long.MAX_VALUE;
             while (rs.next()) {
                 long count = rs.getLong(1);
                 assertTrue(count <= prev, "rows must be in descending count order");
                 prev = count;
+                assertEquals(rs.getString(2), rs.getString(dimName));
                 rows++;
             }
             assertTrue(rows > 0, "expected at least one row");

@@ -2,11 +2,8 @@ package gr.uoa.di.madgik.elastic;
 
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
-import java.util.logging.Logger;
 
 public class JdbcResultSetMetaData extends JdbcWrapper implements ResultSetMetaData {
-
-    private static final Logger logger = Logger.getLogger(JdbcResultSetMetaData.class.getName());
 
     private ResultSetColumns rsColumns;
 
@@ -21,6 +18,10 @@ public class JdbcResultSetMetaData extends JdbcWrapper implements ResultSetMetaD
         if (rsColumns == null || rsColumns.getRsColumns() == null) {
             throw new SQLException("Columns not initialized");
         }
+    }
+
+    private ColumnType type(int column) throws SQLException {
+        return ColumnType.of(rsColumns.get(column).getType());
     }
 
     @Override
@@ -62,7 +63,7 @@ public class JdbcResultSetMetaData extends JdbcWrapper implements ResultSetMetaD
     @Override
     public boolean isSigned(int column) throws SQLException {
         checkRsColumns();
-        return false;
+        return type(column).isSigned();
     }
 
     @Override
@@ -74,49 +75,49 @@ public class JdbcResultSetMetaData extends JdbcWrapper implements ResultSetMetaD
     @Override
     public String getColumnLabel(int column) throws SQLException {
         checkRsColumns();
-        return this.rsColumns.get(column).getType();
+        return this.rsColumns.get(column).getName();
     }
 
     @Override
     public String getColumnName(int column) throws SQLException {
         checkRsColumns();
-        return this.rsColumns.get(column).getType();
+        return this.rsColumns.get(column).getName();
     }
 
     @Override
     public String getSchemaName(int column) throws SQLException {
         checkRsColumns();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        return "";
     }
 
     @Override
     public int getPrecision(int column) throws SQLException {
         checkRsColumns();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        return 0;
     }
 
     @Override
     public int getScale(int column) throws SQLException {
         checkRsColumns();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        return 0;
     }
 
     @Override
     public String getTableName(int column) throws SQLException {
         checkRsColumns();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        return "";
     }
 
     @Override
     public String getCatalogName(int column) throws SQLException {
         checkRsColumns();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        return "";
     }
 
     @Override
     public int getColumnType(int column) throws SQLException {
         checkRsColumns();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        return type(column).sqlType;
     }
 
     @Override
@@ -146,6 +147,6 @@ public class JdbcResultSetMetaData extends JdbcWrapper implements ResultSetMetaD
     @Override
     public String getColumnClassName(int column) throws SQLException {
         checkRsColumns();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        return type(column).javaType.getName();
     }
 }

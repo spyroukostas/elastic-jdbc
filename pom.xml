@@ -52,7 +52,7 @@
     </distributionManagement>
 
     <build>
-        <!-- Only the notices go into the jar. -->
+        <!-- Only the notices and the registration of the driver go into the jar. -->
         <resources>
             <resource>
                 <directory>${project.basedir}</directory>
@@ -60,6 +60,12 @@
                 <includes>
                     <include>NOTICE</include>
                     <include>licenses/*.txt</include>
+                </includes>
+            </resource>
+            <resource>
+                <directory>src/main/resources</directory>
+                <includes>
+                    <include>META-INF/services/java.sql.Driver</include>
                 </includes>
             </resource>
         </resources>

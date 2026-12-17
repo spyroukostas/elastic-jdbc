@@ -8,22 +8,8 @@
  */
 package gr.uoa.di.madgik.elastic;
 
-import org.apache.http.HttpRequest;
-import org.apache.http.HttpResponse;
-import org.apache.http.auth.AuthScope;
-import org.apache.http.auth.UsernamePasswordCredentials;
-import org.apache.http.client.CredentialsProvider;
-import org.apache.http.client.config.RequestConfig;
-import org.apache.http.conn.ssl.NoopHostnameVerifier;
-import org.apache.http.impl.client.BasicCredentialsProvider;
-import org.apache.http.impl.client.DefaultRedirectStrategy;
-import org.apache.http.impl.nio.client.HttpAsyncClientBuilder;
-import org.apache.http.impl.nio.reactor.IOReactorConfig;
-import org.apache.http.protocol.HttpContext;
 import org.elasticsearch.client.RestClient;
-import org.elasticsearch.client.RestClientBuilder;
 
-import javax.net.ssl.SSLContext;
 import java.sql.*;
 import java.util.*;
 import java.util.concurrent.Executor;
@@ -41,7 +27,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
 
     private final ReentrantLock lock = new ReentrantLock();
 
-    private volatile RestClient client;
+    private final SqlClient client;
     private Map<String, Class<?>> typeMap = new HashMap<>();
 
     private String catalog = null;
@@ -60,61 +46,8 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
         String password = properties.getProperty("password");
         checkCredentials(username, password);
         try {
-            final CredentialsProvider credentialsProvider = new BasicCredentialsProvider();
-            if (username != null && password != null) {
-                credentialsProvider.setCredentials(new AuthScope(connectionUrl.getHost()), new UsernamePasswordCredentials(username, password));
-            }
-
-            SSLContext sslContext = SSLContext.getInstance("TLS");
-            sslContext.init(null, null, null);
-
-            RestClientBuilder builder = RestClient.builder(connectionUrl.getHost());
-            if (!connectionUrl.getPath().isEmpty()) {
-                builder.setPathPrefix(connectionUrl.getPath());
-            }
-            builder.setRequestConfigCallback(
-                    new RestClientBuilder.RequestConfigCallback() {
-                        @Override
-                        public RequestConfig.Builder customizeRequestConfig(
-                                RequestConfig.Builder requestConfigBuilder) {
-                            // No limit: some aggregations run for several minutes, and a client-side timeout doesn't
-                            // reliably stop them on the server.
-                            return requestConfigBuilder
-                                    .setSocketTimeout(0);
-                        }
-                    }
-            );
-            builder.setHttpClientConfigCallback(
-                    new RestClientBuilder.HttpClientConfigCallback() {
-                        @Override
-                        public HttpAsyncClientBuilder customizeHttpClient(HttpAsyncClientBuilder httpClientBuilder) {
-                            if (!connectionUrl.isVerifyHostname()) {
-                                httpClientBuilder.setSSLHostnameVerifier(NoopHostnameVerifier.INSTANCE);
-                            }
-                            return httpClientBuilder
-                                    .setDefaultIOReactorConfig(IOReactorConfig.custom()
-                                            // A connection sends one request at a time; the default is one thread per CPU.
-                                            .setIoThreadCount(1)
-                                            // Ends the wait for an answer when the network connection is dead.
-                                            .setSoKeepAlive(true)
-                                            .build())
-                                    // A redirect could lead to another host, and turns a POST into a GET.
-                                    .setRedirectStrategy(new DefaultRedirectStrategy() {
-                                        @Override
-                                        public boolean isRedirected(HttpRequest request, HttpResponse response, HttpContext context) {
-                                            return false;
-                                        }
-                                    })
-                                    .setDefaultCredentialsProvider(credentialsProvider)
-                                    .setSSLContext(sslContext);
-                        }
-                    }
-            );
-            RestClient restClient = builder.build();
-
+            client = new SqlClient(connectionUrl, username, password);
             logger.fine("Connected to: " + connectionUrl.getHost() + connectionUrl.getPath());
-            client = restClient;
-
         } catch (Exception e) {
             throw logAndConvert(e);
         }
@@ -131,9 +64,15 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     }
 
     /**
-     * @return Elasticsearch rest client.
+     * The REST client may be shared with other connections, so it must not be closed.
+     *
+     * @return Elasticsearch rest client, or null if this connection is closed
      */
     public RestClient getClient() {
+        return client.isClosed() ? null : client.getRestClient();
+    }
+
+    SqlClient getSqlClient() {
         return client;
     }
 
@@ -248,7 +187,8 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     /**
      * Closes this connection. All open statements, prepared statements and
      * result sets that where created by this connection become invalid after
-     * calling this method. Closing a closed connection does nothing.
+     * calling this method, and running queries fail. Closing a closed
+     * connection does nothing.
      *
      * @throws SQLException if there is a problem when closing the connection
      */
@@ -256,12 +196,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     public void close() throws SQLException {
         lock();
         try {
-            RestClient closing = client;
-            // Cleared first, so a query that fails because of this call sees a closed connection.
-            client = null;
-            if (closing != null) {
-                closing.close();
-            }
+            client.close();
         } catch (Throwable e) {
             throw logAndConvert(e);
         } finally {
@@ -316,7 +251,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public void commit() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("commit is not supported");
     }
 
     /**
@@ -327,7 +262,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public void rollback() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("rollback is not supported");
     }
 
     /**
@@ -337,7 +272,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
      */
     @Override
     public boolean isClosed() {
-        return client == null;
+        return client.isClosed();
     }
 
     /**
@@ -405,22 +340,19 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     }
 
     /**
-     * <p><b>Unsupported Operation.</b></p>
-     * <p>
-     * Gets the first warning reported by calls on this object.
+     * This driver reports no warnings.
      *
      * @return null
+     * @throws SQLException if the connection is closed
      */
     @Override
     public SQLWarning getWarnings() throws SQLException {
         checkClosed();
-        throw new SQLFeatureNotSupportedException("getWarnings() not implemented");
+        return null;
     }
 
     /**
-     * <p><b>Unsupported Operation.</b></p>
-     * <p>
-     * Clears all warnings.
+     * Does nothing, because there are no warnings.
      */
     @Override
     public void clearWarnings() throws SQLException {
@@ -461,7 +393,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public void setTransactionIsolation(int level) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setTransactionIsolation is not supported");
     }
 
     /**
@@ -488,7 +420,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     public void setHoldability(int holdability) throws SQLException {
         checkClosed();
         if (holdability != ResultSet.HOLD_CURSORS_OVER_COMMIT) {
-            throw new SQLFeatureNotSupportedException("");
+            throw new SQLFeatureNotSupportedException("Only HOLD_CURSORS_OVER_COMMIT is supported");
         }
         this.holdability = holdability;
     }
@@ -544,7 +476,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public CallableStatement prepareCall(String sql) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("prepareCall is not supported");
     }
 
     /**
@@ -565,7 +497,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
                                          int resultSetType,
                                          int resultSetConcurrency) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("prepareCall is not supported");
     }
 
     /**
@@ -586,7 +518,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
                                          int resultSetConcurrency,
                                          int resultSetHoldability) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("prepareCall is not supported");
     }
 
     /**
@@ -598,7 +530,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public Savepoint setSavepoint() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Savepoint not supported");
+        throw new SQLFeatureNotSupportedException("setSavepoint is not supported");
     }
 
     /**
@@ -611,7 +543,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public Savepoint setSavepoint(String name) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Savepoint not supported");
+        throw new SQLFeatureNotSupportedException("setSavepoint is not supported");
     }
 
     /**
@@ -623,7 +555,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public void rollback(Savepoint savepoint) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Rollbacks not supported");
+        throw new SQLFeatureNotSupportedException("rollback is not supported");
     }
 
     /**
@@ -635,7 +567,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public void releaseSavepoint(Savepoint savepoint) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("releaseSavepoint is not supported");
     }
 
     /**
@@ -674,7 +606,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public PreparedStatement prepareStatement(String sql, int autoGeneratedKeys) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("prepareStatement is not supported");
     }
 
     /**
@@ -691,7 +623,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public PreparedStatement prepareStatement(String sql, int[] columnIndexes) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("prepareStatement is not supported");
     }
 
     /**
@@ -708,7 +640,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public PreparedStatement prepareStatement(String sql, String[] columnNames) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("prepareStatement is not supported");
     }
 
     /**
@@ -719,7 +651,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public Clob createClob() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("createClob is not supported");
     }
 
     /**
@@ -730,7 +662,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public Blob createBlob() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("createBlob is not supported");
     }
 
     /**
@@ -741,7 +673,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public NClob createNClob() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("createNClob is not supported");
     }
 
     /**
@@ -752,7 +684,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public SQLXML createSQLXML() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("createSQLXML is not supported");
     }
 
     /**
@@ -767,7 +699,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public Array createArrayOf(String typeName, Object[] elements) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("createArrayOf is not supported");
     }
 
     /**
@@ -783,29 +715,23 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public Struct createStruct(String typeName, Object[] attributes) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("createStruct is not supported");
     }
 
     /**
-     * Returns true if this connection is still valid.
+     * Checks that Elasticsearch answers a trivial query with the credentials of
+     * this connection.
      *
-     * @param timeout the number of seconds to wait for the database to respond
-     *                (ignored)
-     * @return true if the connection is valid.
+     * @param timeout the number of seconds to wait for the answer; 0 means no limit
+     * @return true if the connection is valid, false if it is closed
+     * @throws SQLException if the timeout is negative
      */
     @Override
-    public boolean isValid(int timeout) {
-        lock();
-        try {
-            if (client == null) {
-                return false;
-            }
-            return client.getNodes() != null;
-        } catch (Exception e) {
-            return false;
-        } finally {
-            unlock();
+    public boolean isValid(int timeout) throws SQLException {
+        if (timeout < 0) {
+            throw new SQLException("Timeout must be >= 0, got " + timeout);
         }
+        return !isClosed() && client.isReachable(Deadline.inSeconds(timeout));
     }
 
     /**
@@ -858,7 +784,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     public Properties getClientInfo() throws SQLException {
         checkClosed();
         try {
-            List<String> serverList = client.getNodes().stream().map(n -> n.getHost().toURI()).collect(Collectors.toList());
+            List<String> serverList = client.getRestClient().getNodes().stream().map(n -> n.getHost().toURI()).collect(Collectors.toList());
             Properties p = new Properties();
 
             p.putAll(clientInfo);
@@ -894,26 +820,23 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     }
 
     /**
-     * Sets the given schema name to access.
+     * Ignored: Elasticsearch has no schemas.
      *
      * @param schema the schema name
      */
     @Override
     public void setSchema(String schema) throws SQLException {
         checkClosed();
-//        throw new UnsupportedOperationException("Unsupported Operation");
     }
 
     /**
-     * <p><b>Unsupported Operation.</b></p>
-     *
-     * @return {@literal null}
+     * @return null, because Elasticsearch has no schemas
      * @throws SQLException if the connection is closed
      */
     @Override
     public String getSchema() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        return null;
     }
 
     /**
@@ -926,7 +849,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public void abort(Executor executor) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("abort is not supported");
     }
 
     /**
@@ -946,7 +869,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     @Override
     public void setNetworkTimeout(Executor executor, int milliseconds) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setNetworkTimeout is not supported");
     }
 
     /**

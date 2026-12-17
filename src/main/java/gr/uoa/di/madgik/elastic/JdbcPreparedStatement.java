@@ -57,7 +57,7 @@ public class JdbcPreparedStatement extends JdbcStatement implements PreparedStat
     @Override
     public int executeUpdate() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("executeUpdate is not supported");
     }
 
     @Override
@@ -113,7 +113,7 @@ public class JdbcPreparedStatement extends JdbcStatement implements PreparedStat
     @Override
     public void setBytes(int parameterIndex, byte[] x) throws SQLException {
         checkClosed();
-        throw new SQLFeatureNotSupportedException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setBytes is not supported");
     }
 
     @Override
@@ -124,7 +124,7 @@ public class JdbcPreparedStatement extends JdbcStatement implements PreparedStat
     @Override
     public void setTime(int parameterIndex, Time x) throws SQLException {
         checkClosed();
-        throw new SQLFeatureNotSupportedException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setTime is not supported");
     }
 
     @Override
@@ -135,19 +135,19 @@ public class JdbcPreparedStatement extends JdbcStatement implements PreparedStat
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x, int length) throws SQLException {
         checkClosed();
-        throw new SQLFeatureNotSupportedException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setAsciiStream is not supported");
     }
 
     @Override
     public void setUnicodeStream(int parameterIndex, InputStream x, int length) throws SQLException {
         checkClosed();
-        throw new SQLFeatureNotSupportedException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setUnicodeStream is not supported");
     }
 
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x, int length) throws SQLException {
         checkClosed();
-        throw new SQLFeatureNotSupportedException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setBinaryStream is not supported");
     }
 
     @Override
@@ -175,37 +175,37 @@ public class JdbcPreparedStatement extends JdbcStatement implements PreparedStat
     @Override
     public void addBatch() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("addBatch is not supported");
     }
 
     @Override
     public void setCharacterStream(int parameterIndex, Reader reader, int length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setCharacterStream is not supported");
     }
 
     @Override
     public void setRef(int parameterIndex, Ref x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setRef is not supported");
     }
 
     @Override
     public void setBlob(int parameterIndex, Blob x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setBlob is not supported");
     }
 
     @Override
     public void setClob(int parameterIndex, Clob x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setClob is not supported");
     }
 
     @Override
     public void setArray(int parameterIndex, Array x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setArray is not supported");
     }
 
     /** Returns null before the query has run. */
@@ -218,151 +218,151 @@ public class JdbcPreparedStatement extends JdbcStatement implements PreparedStat
     @Override
     public void setDate(int parameterIndex, Date x, Calendar cal) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setDate is not supported");
     }
 
     @Override
     public void setTime(int parameterIndex, Time x, Calendar cal) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setTime is not supported");
     }
 
     @Override
     public void setTimestamp(int parameterIndex, Timestamp x, Calendar cal) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setTimestamp is not supported");
     }
 
     @Override
     public void setNull(int parameterIndex, int sqlType, String typeName) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setNull is not supported");
     }
 
     @Override
     public void setURL(int parameterIndex, URL x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setURL is not supported");
     }
 
     @Override
     public ParameterMetaData getParameterMetaData() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getParameterMetaData is not supported");
     }
 
     @Override
     public void setRowId(int parameterIndex, RowId x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setRowId is not supported");
     }
 
     @Override
     public void setNString(int parameterIndex, String value) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setNString is not supported");
     }
 
     @Override
     public void setNCharacterStream(int parameterIndex, Reader value, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setNCharacterStream is not supported");
     }
 
     @Override
     public void setNClob(int parameterIndex, NClob value) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setNClob is not supported");
     }
 
     @Override
     public void setClob(int parameterIndex, Reader reader, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setClob is not supported");
     }
 
     @Override
     public void setBlob(int parameterIndex, InputStream inputStream, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setBlob is not supported");
     }
 
     @Override
     public void setNClob(int parameterIndex, Reader reader, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setNClob is not supported");
     }
 
     @Override
     public void setSQLXML(int parameterIndex, SQLXML xmlObject) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setSQLXML is not supported");
     }
 
     @Override
     public void setObject(int parameterIndex, Object x, int targetSqlType, int scaleOrLength) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setObject is not supported");
     }
 
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setAsciiStream is not supported");
     }
 
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setBinaryStream is not supported");
     }
 
     @Override
     public void setCharacterStream(int parameterIndex, Reader reader, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setCharacterStream is not supported");
     }
 
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setAsciiStream is not supported");
     }
 
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setBinaryStream is not supported");
     }
 
     @Override
     public void setCharacterStream(int parameterIndex, Reader reader) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setCharacterStream is not supported");
     }
 
     @Override
     public void setNCharacterStream(int parameterIndex, Reader value) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setNCharacterStream is not supported");
     }
 
     @Override
     public void setClob(int parameterIndex, Reader reader) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setClob is not supported");
     }
 
     @Override
     public void setBlob(int parameterIndex, InputStream inputStream) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setBlob is not supported");
     }
 
     @Override
     public void setNClob(int parameterIndex, Reader reader) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("setNClob is not supported");
     }
 
 }

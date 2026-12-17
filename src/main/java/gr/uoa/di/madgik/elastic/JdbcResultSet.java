@@ -1,29 +1,22 @@
 package gr.uoa.di.madgik.elastic;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import gr.uoa.di.madgik.elastic.sql.ColumnInfo;
 import gr.uoa.di.madgik.elastic.sql.SqlResponseResults;
-import org.elasticsearch.client.Response;
 
 import java.io.*;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.sql.Date;
 import java.sql.*;
+import java.time.DateTimeException;
 import java.util.*;
-import java.util.logging.Logger;
 
 public class JdbcResultSet extends JdbcWrapper implements ResultSet {
-
-    private static final Logger logger = Logger.getLogger(JdbcResultSet.class.getName());
-    /** Reads integers as Long even when they fit in an Integer, so a column's Java type doesn't vary by row. */
-    private static final ObjectMapper RESPONSE_MAPPER = new ObjectMapper()
-            .configure(DeserializationFeature.USE_LONG_FOR_INTS, true)
-            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -50,32 +43,12 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
         this.statement = statement;
         this.fetchSize = statement.getFetchSize();
         if (results.getColumns() == null) {
-            throw notAnSqlResult();
+            throw SqlClient.notAnSqlResult();
         }
         this.rsColumns = new ResultSetColumns(results.getColumns().toArray(new ColumnInfo[0]));
         this.rsRows = results.getRows();
         this.rowsIterator = this.rsRows.iterator();
         this.rsMetadata = new JdbcResultSetMetaData(rsColumns);
-    }
-
-    /** Reads one page of results. Only the first page of a query has columns. */
-    static SqlResponseResults parse(Response response) throws SQLException {
-        // Jackson detects the encoding from the bytes, independently of the platform's default charset.
-        SqlResponseResults results;
-        try (InputStream content = response.getEntity().getContent()) {
-            results = RESPONSE_MAPPER.readValue(content, SqlResponseResults.class);
-        } catch (Exception e) {
-            logger.severe(e.getMessage());
-            throw new SQLException("failed to parse response", e);
-        }
-        if (results == null || results.getRows() == null) {
-            throw notAnSqlResult();
-        }
-        return results;
-    }
-
-    private static SQLException notAnSqlResult() {
-        return new SQLException("The response is not an Elasticsearch SQL result; check the host and path in the URL");
     }
 
     /**
@@ -84,14 +57,14 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
      * @param obj the Object to serialize
      * @return the Object in byte[]
      */
-    private byte [] serialize(Object obj) {
+    private byte [] serialize(Object obj) throws SQLException {
         if (obj == null) {
             return null;
         }
         try {
             return mapper.writeValueAsBytes(obj);
         } catch (JsonProcessingException e) {
-            throw new IllegalArgumentException("Failed to serialize object of type: " + obj.getClass(), e);
+            throw new SQLDataException("Failed to serialize object of type: " + obj.getClass(), e);
         }
     }
 
@@ -101,7 +74,7 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
      */
     private void checkClosed() throws SQLException {
         if (rowsIterator == null) {
-            throw new SQLException();
+            throw new SQLException("The result set is closed", "24000");
         }
     }
 
@@ -120,7 +93,7 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
     public boolean next() throws SQLException {
         checkClosed();
         boolean hasNext = this.rowsIterator.hasNext();
-        this.current = hasNext ? this.rowsIterator.next() : new ArrayList<>();
+        this.current = hasNext ? this.rowsIterator.next() : null;
         return hasNext;
     }
 
@@ -137,44 +110,50 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
 
     @Override
     public boolean getBoolean(int columnIndex) throws SQLException {
-        return getObject(columnIndex, Boolean.class);
+        Boolean value = getObject(columnIndex, Boolean.class);
+        return value == null ? false : value;
     }
 
     @Override
     public byte getByte(int columnIndex) throws SQLException {
-        return getObject(columnIndex, Byte.class);
+        Byte value = getObject(columnIndex, Byte.class);
+        return value == null ? 0 : value;
     }
 
     @Override
     public short getShort(int columnIndex) throws SQLException {
-        return getObject(columnIndex, Short.class);
+        Short value = getObject(columnIndex, Short.class);
+        return value == null ? 0 : value;
     }
 
     @Override
     public int getInt(int columnIndex) throws SQLException {
-        return getObject(columnIndex, Integer.class);
+        Integer value = getObject(columnIndex, Integer.class);
+        return value == null ? 0 : value;
     }
 
     @Override
     public long getLong(int columnIndex) throws SQLException {
-        return getObject(columnIndex, Long.class);
+        Long value = getObject(columnIndex, Long.class);
+        return value == null ? 0 : value;
     }
 
     @Override
     public float getFloat(int columnIndex) throws SQLException {
-        return getObject(columnIndex, Float.class);
+        Float value = getObject(columnIndex, Float.class);
+        return value == null ? 0 : value;
     }
 
     @Override
     public double getDouble(int columnIndex) throws SQLException {
-        return getObject(columnIndex, Double.class);
+        Double value = getObject(columnIndex, Double.class);
+        return value == null ? 0 : value;
     }
 
     @Override
     public BigDecimal getBigDecimal(int columnIndex, int scale) throws SQLException {
         BigDecimal bigDecimal = getBigDecimal(columnIndex);
-        bigDecimal.setScale(scale);
-        return bigDecimal;
+        return bigDecimal == null ? null : bigDecimal.setScale(scale, RoundingMode.HALF_UP);
     }
 
     @Override
@@ -184,35 +163,35 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
 
     @Override
     public Date getDate(int columnIndex) throws SQLException {
-        return Date.valueOf(getString(columnIndex));
+        return getObject(columnIndex, Date.class);
     }
 
     @Override
     public Time getTime(int columnIndex) throws SQLException {
-        return Time.valueOf(getString(columnIndex));
+        return getObject(columnIndex, Time.class);
     }
 
     @Override
     public Timestamp getTimestamp(int columnIndex) throws SQLException {
-        return Timestamp.valueOf(getString(columnIndex));
+        return getObject(columnIndex, Timestamp.class);
     }
 
     @Override
     public InputStream getAsciiStream(int columnIndex) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getAsciiStream is not supported");
     }
 
     @Override
     public InputStream getUnicodeStream(int columnIndex) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getUnicodeStream is not supported");
     }
 
     @Override
     public InputStream getBinaryStream(int columnIndex) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getBinaryStream is not supported");
     }
 
     @Override
@@ -222,37 +201,37 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
 
     @Override
     public boolean getBoolean(String columnLabel) throws SQLException {
-        return getObject(columnLabel, Boolean.class);
+        return getBoolean(findColumn(columnLabel));
     }
 
     @Override
     public byte getByte(String columnLabel) throws SQLException {
-        return (byte) getObject(columnLabel);
+        return getByte(findColumn(columnLabel));
     }
 
     @Override
     public short getShort(String columnLabel) throws SQLException {
-        return getObject(columnLabel, Short.class);
+        return getShort(findColumn(columnLabel));
     }
 
     @Override
     public int getInt(String columnLabel) throws SQLException {
-        return getObject(columnLabel, Integer.class);
+        return getInt(findColumn(columnLabel));
     }
 
     @Override
     public long getLong(String columnLabel) throws SQLException {
-        return getObject(columnLabel, Long.class);
+        return getLong(findColumn(columnLabel));
     }
 
     @Override
     public float getFloat(String columnLabel) throws SQLException {
-        return getObject(columnLabel, Float.class);
+        return getFloat(findColumn(columnLabel));
     }
 
     @Override
     public double getDouble(String columnLabel) throws SQLException {
-        return getObject(columnLabel, Double.class);
+        return getDouble(findColumn(columnLabel));
     }
 
     @Override
@@ -299,7 +278,7 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
     @Override
     public SQLWarning getWarnings() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        return null;
     }
 
     @Override
@@ -311,7 +290,7 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
     @Override
     public String getCursorName() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getCursorName is not supported");
     }
 
     @Override
@@ -323,8 +302,9 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
     @Override
     public Object getObject(int columnIndex) throws SQLException {
         checkClosed();
-        if (columnIndex < 1 || columnIndex > rsColumns.getSize()) {
-            throw new SQLException("Column Index out of range.");
+        rsColumns.get(columnIndex); // checks the range
+        if (current == null) {
+            throw new SQLException("There is no current row: next() was not called, or returned false", "24000");
         }
         Object data = this.current.get(columnIndex - 1);
         wasNull = data == null;
@@ -339,19 +319,19 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
     @Override
     public int findColumn(String columnLabel) throws SQLException {
         checkClosed();
-        return rsColumns.getRsColumnNames().indexOf(columnLabel);
+        return rsColumns.indexOf(columnLabel);
     }
 
     @Override
     public Reader getCharacterStream(int columnIndex) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getCharacterStream is not supported");
     }
 
     @Override
     public Reader getCharacterStream(String columnLabel) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getCharacterStream is not supported");
     }
 
     @Override
@@ -366,48 +346,48 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
 
     @Override
     public boolean isBeforeFirst() throws SQLException {
-        throw new SQLFeatureNotSupportedException("isBeforeFirst() not implemented");
+        throw new SQLFeatureNotSupportedException("isBeforeFirst is not supported");
     }
 
     @Override
     public boolean isAfterLast() throws SQLException {
-        throw new SQLFeatureNotSupportedException("isAfterLast() not implemented");
+        throw new SQLFeatureNotSupportedException("isAfterLast is not supported");
     }
 
     @Override
     public boolean isFirst() throws SQLException {
-        throw new SQLFeatureNotSupportedException("isFirst() not implemented");
+        throw new SQLFeatureNotSupportedException("isFirst is not supported");
     }
 
     @Override
     public boolean isLast() throws SQLException {
-        throw new SQLFeatureNotSupportedException("isLast() not implemented");
+        throw new SQLFeatureNotSupportedException("isLast is not supported");
     }
 
     @Override
     public void beforeFirst() throws SQLException {
-        throw new SQLFeatureNotSupportedException("beforeFirst() not implemented");
+        throw new SQLFeatureNotSupportedException("beforeFirst is not supported");
     }
 
     @Override
     public void afterLast() throws SQLException {
-        throw new SQLFeatureNotSupportedException("afterLast() not implemented");
+        throw new SQLFeatureNotSupportedException("afterLast is not supported");
     }
 
     @Override
     public boolean first() throws SQLException {
-        throw new SQLFeatureNotSupportedException("first() not implemented");
+        throw new SQLFeatureNotSupportedException("first is not supported");
     }
 
     @Override
     public boolean last() throws SQLException {
-        throw new SQLFeatureNotSupportedException("last() not implemented");
+        throw new SQLFeatureNotSupportedException("last is not supported");
     }
 
     @Override
     public int getRow() throws SQLException {
         checkClosed();
-        throw new SQLFeatureNotSupportedException("getRow() not implemented");
+        throw new SQLFeatureNotSupportedException("getRow is not supported");
     }
 
     @Override
@@ -416,7 +396,7 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
         if (statement.getResultSetType() != ResultSet.TYPE_FORWARD_ONLY) {
             throw new SQLException("absolute() not supported for ResultSet.TYPE_FORWARD_ONLY");
         }
-        throw new SQLFeatureNotSupportedException("absolute() not implemented");
+        throw new SQLFeatureNotSupportedException("absolute is not supported");
     }
 
     @Override
@@ -425,7 +405,7 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
         if (statement.getResultSetType() != ResultSet.TYPE_FORWARD_ONLY) {
             throw new SQLException("relative() not supported for ResultSet.TYPE_FORWARD_ONLY");
         }
-        throw new SQLFeatureNotSupportedException("relative() not implemented");
+        throw new SQLFeatureNotSupportedException("relative is not supported");
     }
 
     @Override
@@ -434,7 +414,7 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
         if (statement.getResultSetType() != ResultSet.TYPE_FORWARD_ONLY) {
             throw new SQLException("previous() not supported for TYPE_FORWARD_ONLY");
         }
-        throw new SQLFeatureNotSupportedException("previous() not implemented");
+        throw new SQLFeatureNotSupportedException("previous is not supported");
     }
 
     @Override
@@ -443,7 +423,6 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
         if (getType() == ResultSet.TYPE_FORWARD_ONLY && direction != ResultSet.FETCH_FORWARD) {
             throw new SQLException("Only FETCH_FORWARD is supported for TYPE_FORWARD_ONLY");
         }
-        throw new SQLFeatureNotSupportedException("setFetchDirection() not implemented");
     }
 
     @Override
@@ -452,10 +431,14 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
         return ResultSet.FETCH_FORWARD;
     }
 
+    /** Only stored: all rows are already in memory. */
     @Override
     public void setFetchSize(int rows) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        if (rows < 0) {
+            throw new SQLException("Fetch size must be >= 0, got " + rows);
+        }
+        this.fetchSize = rows;
     }
 
     @Override
@@ -479,289 +462,289 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
     @Override
     public boolean rowUpdated() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("rowUpdated is not supported");
     }
 
     @Override
     public boolean rowInserted() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("rowInserted is not supported");
     }
 
     @Override
     public boolean rowDeleted() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("rowDeleted is not supported");
     }
 
     @Override
     public void updateNull(int columnIndex) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateNull is not supported");
     }
 
     @Override
     public void updateBoolean(int columnIndex, boolean x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateBoolean is not supported");
     }
 
     @Override
     public void updateByte(int columnIndex, byte x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateByte is not supported");
     }
 
     @Override
     public void updateShort(int columnIndex, short x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateShort is not supported");
     }
 
     @Override
     public void updateInt(int columnIndex, int x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateInt is not supported");
     }
 
     @Override
     public void updateLong(int columnIndex, long x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateLong is not supported");
     }
 
     @Override
     public void updateFloat(int columnIndex, float x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateFloat is not supported");
     }
 
     @Override
     public void updateDouble(int columnIndex, double x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateDouble is not supported");
     }
 
     @Override
     public void updateBigDecimal(int columnIndex, BigDecimal x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateBigDecimal is not supported");
     }
 
     @Override
     public void updateString(int columnIndex, String x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateString is not supported");
     }
 
     @Override
     public void updateBytes(int columnIndex, byte[] x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateBytes is not supported");
     }
 
     @Override
     public void updateDate(int columnIndex, Date x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateDate is not supported");
     }
 
     @Override
     public void updateTime(int columnIndex, Time x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateTime is not supported");
     }
 
     @Override
     public void updateTimestamp(int columnIndex, Timestamp x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateTimestamp is not supported");
     }
 
     @Override
     public void updateAsciiStream(int columnIndex, InputStream x, int length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateAsciiStream is not supported");
     }
 
     @Override
     public void updateBinaryStream(int columnIndex, InputStream x, int length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateBinaryStream is not supported");
     }
 
     @Override
     public void updateCharacterStream(int columnIndex, Reader x, int length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateCharacterStream is not supported");
     }
 
     @Override
     public void updateObject(int columnIndex, Object x, int scaleOrLength) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateObject is not supported");
     }
 
     @Override
     public void updateObject(int columnIndex, Object x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateObject is not supported");
     }
 
     @Override
     public void updateNull(String columnLabel) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateNull is not supported");
     }
 
     @Override
     public void updateBoolean(String columnLabel, boolean x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateBoolean is not supported");
     }
 
     @Override
     public void updateByte(String columnLabel, byte x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateByte is not supported");
     }
 
     @Override
     public void updateShort(String columnLabel, short x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateShort is not supported");
     }
 
     @Override
     public void updateInt(String columnLabel, int x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateInt is not supported");
     }
 
     @Override
     public void updateLong(String columnLabel, long x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateLong is not supported");
     }
 
     @Override
     public void updateFloat(String columnLabel, float x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateFloat is not supported");
     }
 
     @Override
     public void updateDouble(String columnLabel, double x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateDouble is not supported");
     }
 
     @Override
     public void updateBigDecimal(String columnLabel, BigDecimal x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateBigDecimal is not supported");
     }
 
     @Override
     public void updateString(String columnLabel, String x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateString is not supported");
     }
 
     @Override
     public void updateBytes(String columnLabel, byte[] x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateBytes is not supported");
     }
 
     @Override
     public void updateDate(String columnLabel, Date x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateDate is not supported");
     }
 
     @Override
     public void updateTime(String columnLabel, Time x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateTime is not supported");
     }
 
     @Override
     public void updateTimestamp(String columnLabel, Timestamp x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateTimestamp is not supported");
     }
 
     @Override
     public void updateAsciiStream(String columnLabel, InputStream x, int length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateAsciiStream is not supported");
     }
 
     @Override
     public void updateBinaryStream(String columnLabel, InputStream x, int length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateBinaryStream is not supported");
     }
 
     @Override
     public void updateCharacterStream(String columnLabel, Reader reader, int length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateCharacterStream is not supported");
     }
 
     @Override
     public void updateObject(String columnLabel, Object x, int scaleOrLength) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateObject is not supported");
     }
 
     @Override
     public void updateObject(String columnLabel, Object x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateObject is not supported");
     }
 
     @Override
     public void insertRow() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("insertRow is not supported");
     }
 
     @Override
     public void updateRow() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateRow is not supported");
     }
 
     @Override
     public void deleteRow() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("deleteRow is not supported");
     }
 
     @Override
     public void refreshRow() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("refreshRow is not supported");
     }
 
     @Override
     public void cancelRowUpdates() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("cancelRowUpdates is not supported");
     }
 
     @Override
     public void moveToInsertRow() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("moveToInsertRow is not supported");
     }
 
     @Override
     public void moveToCurrentRow() throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("moveToCurrentRow is not supported");
     }
 
     @Override
@@ -773,107 +756,107 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
     @Override
     public Object getObject(int columnIndex, Map<String, Class<?>> map) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getObject is not supported");
     }
 
     @Override
     public Ref getRef(int columnIndex) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getRef is not supported");
     }
 
     @Override
     public Blob getBlob(int columnIndex) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getBlob is not supported");
     }
 
     @Override
     public Clob getClob(int columnIndex) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getClob is not supported");
     }
 
     @Override
     public Array getArray(int columnIndex) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getArray is not supported");
     }
 
     @Override
     public Object getObject(String columnLabel, Map<String, Class<?>> map) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getObject is not supported");
     }
 
     @Override
     public Ref getRef(String columnLabel) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getRef is not supported");
     }
 
     @Override
     public Blob getBlob(String columnLabel) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getBlob is not supported");
     }
 
     @Override
     public Clob getClob(String columnLabel) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getClob is not supported");
     }
 
     @Override
     public Array getArray(String columnLabel) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getArray is not supported");
     }
 
     @Override
     public Date getDate(int columnIndex, Calendar cal) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getDate is not supported");
     }
 
     @Override
     public Date getDate(String columnLabel, Calendar cal) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getDate is not supported");
     }
 
     @Override
     public Time getTime(int columnIndex, Calendar cal) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getTime is not supported");
     }
 
     @Override
     public Time getTime(String columnLabel, Calendar cal) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getTime is not supported");
     }
 
     @Override
     public Timestamp getTimestamp(int columnIndex, Calendar cal) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getTimestamp is not supported");
     }
 
     @Override
     public Timestamp getTimestamp(String columnLabel, Calendar cal) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getTimestamp is not supported");
     }
 
     @Override
     public URL getURL(int columnIndex) throws SQLException {
+        String url = getString(columnIndex);
         try {
-            return new URL(getString(columnIndex));
+            return url == null ? null : new URL(url);
         } catch (MalformedURLException e) {
-            logger.severe(e.getMessage());
+            throw new SQLDataException("Not a URL: " + url, "22018", e);
         }
-        return null;
     }
 
     @Override
@@ -884,73 +867,73 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
     @Override
     public void updateRef(int columnIndex, Ref x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateRef is not supported");
     }
 
     @Override
     public void updateRef(String columnLabel, Ref x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateRef is not supported");
     }
 
     @Override
     public void updateBlob(int columnIndex, Blob x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateBlob is not supported");
     }
 
     @Override
     public void updateBlob(String columnLabel, Blob x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateBlob is not supported");
     }
 
     @Override
     public void updateClob(int columnIndex, Clob x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateClob is not supported");
     }
 
     @Override
     public void updateClob(String columnLabel, Clob x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateClob is not supported");
     }
 
     @Override
     public void updateArray(int columnIndex, Array x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateArray is not supported");
     }
 
     @Override
     public void updateArray(String columnLabel, Array x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateArray is not supported");
     }
 
     @Override
     public RowId getRowId(int columnIndex) throws SQLException {
         checkClosed();
-        throw new SQLFeatureNotSupportedException("getRowId not implemented");
+        throw new SQLFeatureNotSupportedException("getRowId is not supported");
     }
 
     @Override
     public RowId getRowId(String columnLabel) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getRowId is not supported");
     }
 
     @Override
     public void updateRowId(int columnIndex, RowId x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateRowId is not supported");
     }
 
     @Override
     public void updateRowId(String columnLabel, RowId x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateRowId is not supported");
     }
 
     @Override
@@ -967,262 +950,274 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
     @Override
     public void updateNString(int columnIndex, String nString) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateNString is not supported");
     }
 
     @Override
     public void updateNString(String columnLabel, String nString) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateNString is not supported");
     }
 
     @Override
     public void updateNClob(int columnIndex, NClob nClob) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateNClob is not supported");
     }
 
     @Override
     public void updateNClob(String columnLabel, NClob nClob) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateNClob is not supported");
     }
 
     @Override
     public NClob getNClob(int columnIndex) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getNClob is not supported");
     }
 
     @Override
     public NClob getNClob(String columnLabel) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getNClob is not supported");
     }
 
     @Override
     public SQLXML getSQLXML(int columnIndex) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getSQLXML is not supported");
     }
 
     @Override
     public SQLXML getSQLXML(String columnLabel) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getSQLXML is not supported");
     }
 
     @Override
     public void updateSQLXML(int columnIndex, SQLXML xmlObject) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateSQLXML is not supported");
     }
 
     @Override
     public void updateSQLXML(String columnLabel, SQLXML xmlObject) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateSQLXML is not supported");
     }
 
     @Override
     public String getNString(int columnIndex) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getNString is not supported");
     }
 
     @Override
     public String getNString(String columnLabel) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getNString is not supported");
     }
 
     @Override
     public Reader getNCharacterStream(int columnIndex) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getNCharacterStream is not supported");
     }
 
     @Override
     public Reader getNCharacterStream(String columnLabel) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("getNCharacterStream is not supported");
     }
 
     @Override
     public void updateNCharacterStream(int columnIndex, Reader x, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateNCharacterStream is not supported");
     }
 
     @Override
     public void updateNCharacterStream(String columnLabel, Reader reader, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateNCharacterStream is not supported");
     }
 
     @Override
     public void updateAsciiStream(int columnIndex, InputStream x, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateAsciiStream is not supported");
     }
 
     @Override
     public void updateBinaryStream(int columnIndex, InputStream x, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateBinaryStream is not supported");
     }
 
     @Override
     public void updateCharacterStream(int columnIndex, Reader x, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateCharacterStream is not supported");
     }
 
     @Override
     public void updateAsciiStream(String columnLabel, InputStream x, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateAsciiStream is not supported");
     }
 
     @Override
     public void updateBinaryStream(String columnLabel, InputStream x, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateBinaryStream is not supported");
     }
 
     @Override
     public void updateCharacterStream(String columnLabel, Reader reader, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateCharacterStream is not supported");
     }
 
     @Override
     public void updateBlob(int columnIndex, InputStream inputStream, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateBlob is not supported");
     }
 
     @Override
     public void updateBlob(String columnLabel, InputStream inputStream, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateBlob is not supported");
     }
 
     @Override
     public void updateClob(int columnIndex, Reader reader, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateClob is not supported");
     }
 
     @Override
     public void updateClob(String columnLabel, Reader reader, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateClob is not supported");
     }
 
     @Override
     public void updateNClob(int columnIndex, Reader reader, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateNClob is not supported");
     }
 
     @Override
     public void updateNClob(String columnLabel, Reader reader, long length) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateNClob is not supported");
     }
 
     @Override
     public void updateNCharacterStream(int columnIndex, Reader x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateNCharacterStream is not supported");
     }
 
     @Override
     public void updateNCharacterStream(String columnLabel, Reader reader) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateNCharacterStream is not supported");
     }
 
     @Override
     public void updateAsciiStream(int columnIndex, InputStream x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateAsciiStream is not supported");
     }
 
     @Override
     public void updateBinaryStream(int columnIndex, InputStream x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateBinaryStream is not supported");
     }
 
     @Override
     public void updateCharacterStream(int columnIndex, Reader x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateCharacterStream is not supported");
     }
 
     @Override
     public void updateAsciiStream(String columnLabel, InputStream x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateAsciiStream is not supported");
     }
 
     @Override
     public void updateBinaryStream(String columnLabel, InputStream x) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateBinaryStream is not supported");
     }
 
     @Override
     public void updateCharacterStream(String columnLabel, Reader reader) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateCharacterStream is not supported");
     }
 
     @Override
     public void updateBlob(int columnIndex, InputStream inputStream) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateBlob is not supported");
     }
 
     @Override
     public void updateBlob(String columnLabel, InputStream inputStream) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateBlob is not supported");
     }
 
     @Override
     public void updateClob(int columnIndex, Reader reader) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateClob is not supported");
     }
 
     @Override
     public void updateClob(String columnLabel, Reader reader) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateClob is not supported");
     }
 
     @Override
     public void updateNClob(int columnIndex, Reader reader) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateNClob is not supported");
     }
 
     @Override
     public void updateNClob(String columnLabel, Reader reader) throws SQLException {
         checkClosed();
-        throw new UnsupportedOperationException("Unsupported Operation");
+        throw new SQLFeatureNotSupportedException("updateNClob is not supported");
     }
 
+    /**
+     * Converts the value to the given type. Dates can be read as the types of {@code java.sql}, {@code LocalDate},
+     * {@code LocalTime}, {@code LocalDateTime}, {@code OffsetDateTime} or {@code Instant}.
+     */
     @Override
     public <T> T getObject(int columnIndex, Class<T> type) throws SQLException {
         if (type == null) {
             throw new SQLException("type is null");
         }
         Object obj = getObject(columnIndex);
-        return mapper.convertValue(obj, type);
+        try {
+            if (obj != null && DateValue.supports(type)) {
+                return type.cast(DateValue.parse(obj.toString(), type));
+            }
+            return mapper.convertValue(obj, type);
+        } catch (IllegalArgumentException | DateTimeException e) {
+            throw new SQLDataException("Can't read column " + columnIndex + " (" + rsColumns.get(columnIndex).getName()
+                + ") as " + type.getSimpleName() + ": " + obj, "22018", e);
+        }
     }
 
     @Override
