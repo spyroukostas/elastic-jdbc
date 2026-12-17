@@ -45,7 +45,8 @@ jdbc:elastic://[http[s]://]host[:port][/path][?verifyHostname=true|false]
 
 - **Rows:** a result has at most 10000 rows, and a warning is logged when it is cut off. `setMaxRows` lowers or raises the
   limit. All rows are kept in memory.
-- **Nulls:** `= ?` and `!= ?` become `IS NULL` and `IS NOT NULL` when the value is null or the text `"null"`.
+- **Nulls:** use `IS NULL` and `IS NOT NULL` to filter on missing values. A null value, or the text `"null"`, is sent
+  unchanged.
 - **Time limit:** the driver waits until Elasticsearch answers.
 - **Sorting:** an aggregate without an alias can be used in `ORDER BY`; the driver adds the alias Elasticsearch needs.
 - **Logging:** uses `java.util.logging`.

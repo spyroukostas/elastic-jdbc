@@ -38,8 +38,7 @@ public final class BoundSql {
     }
 
     /**
-     * Pairs each {@code ?} in {@code sql} with its value. {@code = ?} and {@code != ?} become {@code IS NULL} and
-     * {@code IS NOT NULL} when the value is null or the text {@code null}.
+     * Pairs each {@code ?} in {@code sql} with its value.
      *
      * @throws SQLException if the number of values differs from the number of placeholders
      */
@@ -61,9 +60,7 @@ public final class BoundSql {
             int position = placeholders.get(i);
             marked.append(sql, copied, position);
             copied = position + 1;
-            if (!isNull(values.get(i)) || !replaceComparisonWithNull(marked)) {
-                marked.append(MARK).append(values.indexOf(values.get(i))).append(MARK);
-            }
+            marked.append(MARK).append(values.indexOf(values.get(i))).append(MARK);
         }
         marked.append(sql, copied, sql.length());
 
@@ -76,30 +73,6 @@ public final class BoundSql {
         }
         m.appendTail(result);
         return new BoundSql(result.toString(), params);
-    }
-
-    /** Clients send the text "null" to filter on missing values, so it must not be compared as ordinary text. */
-    private static boolean isNull(Object value) {
-        return value == null || "null".equals(value);
-    }
-
-    /** Replaces a trailing {@code =} or {@code !=}; returns false if {@code sql} ends with anything else. */
-    private static boolean replaceComparisonWithNull(StringBuilder sql) {
-        int end = sql.length();
-        while (end > 0 && Character.isWhitespace(sql.charAt(end - 1))) {
-            end--;
-        }
-        if (end == 0 || sql.charAt(end - 1) != '=') {
-            return false;
-        }
-        char before = end > 1 ? sql.charAt(end - 2) : ' ';
-        if (before == '<' || before == '>') {
-            return false;
-        }
-        boolean negated = before == '!';
-        sql.setLength(negated ? end - 2 : end - 1);
-        sql.append(negated ? " IS NOT NULL " : " IS NULL ");
-        return true;
     }
 
     /** Positions of the {@code ?} characters outside string literals, quoted identifiers and comments. */
