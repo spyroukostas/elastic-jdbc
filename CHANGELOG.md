@@ -4,6 +4,10 @@
 
 * `https` connections fail when the certificate doesn't cover the host in the URL, such as an IP address or an internal alias. Fix the certificate, or add `?verifyHostname=false` to the URL. Connections over `http` are not affected.
 * `= ?` and `!= ?` are no longer turned into `IS NULL` and `IS NOT NULL` when the value is null or the text `"null"`. Write `IS NULL` or `IS NOT NULL` in the query. Without this change, filters like `!= "null"` no longer hide missing values, and no error is reported.
+* unsupported methods throw `SQLFeatureNotSupportedException` instead of the unchecked `UnsupportedOperationException`.
+* `isValid` sends `SELECT 1` to the server; before, it returned true for any open connection. Connection pools call it before handing out an idle connection, so their connection timeout should be longer than their validation timeout.
+* `getColumnName` and `getColumnLabel` of `ResultSetMetaData` return the name of the column instead of its type, which is still available from `getColumnTypeName`.
+* for classes that extend `JdbcStatement`: the field `client` is removed, and `connection` is a `JdbcConnection`.
 
 ### Features
 
@@ -11,6 +15,11 @@
 * send null and the text "null" unchanged ([06ead5b](https://github.com/spyroukostas/elastic-jdbc/commit/06ead5ba81e3b006c5351aaadf19e4e60c5134e3))
 * honour `setMaxRows` above 10000, which was silently capped before; all rows are kept in memory ([1c28171](https://github.com/spyroukostas/elastic-jdbc/commit/1c28171011416d623e4de8fe647e6b3d40d33c88))
 * accept a path in the JDBC URL, for Elasticsearch behind a reverse proxy ([8952d9b](https://github.com/spyroukostas/elastic-jdbc/commit/8952d9b329af5bfde1de2a773df22cc041f32f7c))
+* register the driver automatically ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
+* share one HTTP client between open connections with the same URL and credentials ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
+* limit the waiting time of a query with `setQueryTimeout` ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
+* check the server in `isValid` ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
+* report column types and classes in `ResultSetMetaData`, and read dates as `java.time` types ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
 
 ### Bug Fixes
 
@@ -23,6 +32,12 @@
 * store the values of `setClientInfo` instead of rejecting almost all of them
 * log connection messages as `gr.uoa.di.madgik.elastic.JdbcConnection` instead of `gr.madgeek.elastic.Driver`
 * reject a `#` in the URL path, and report JSON that isn't an SQL result ([749729d](https://github.com/spyroukostas/elastic-jdbc/commit/749729d7cf591918cdffed0bc76ecfa020166cd7))
+* end a query that is still connecting when its connection is closed; it was stuck forever ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
+* find columns by name ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
+* return 0 or false for null from the primitive getters, and read Elasticsearch's dates with `getDate`, `getTime` and `getTimestamp` ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
+* throw an `SQLException` for values that can't be converted, and when there is no current row ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
+* accept hints such as `setPoolable`, and report HTTP 503 as a transient error ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
+* sort by the right column when the expression in `ORDER BY` is only a part of a selected one, and recognise quoted aliases and aliases without `AS` ([21119ae](https://github.com/spyroukostas/elastic-jdbc/commit/21119aed7eb973e60a891fa45d386c76cd8d5739))
 
 ## [1.0.2](https://github.com/spyroukostas/elastic-jdbc/compare/fbd3cdd507ae9f43a93120ca76e01632acaf2376...v1.0.2) (2026-12-17)
 

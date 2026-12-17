@@ -13,11 +13,7 @@ free Basic license.
 </dependency>
 ```
 
-The driver doesn't register itself, so load its class first, or set it as the driver class of your connection pool:
-
 ```java
-Class.forName("gr.uoa.di.madgik.elastic.Driver");
-
 try (Connection connection = DriverManager.getConnection("jdbc:elastic://localhost:9200", "user", "password");
      PreparedStatement statement = connection.prepareStatement("SELECT name FROM books WHERE author = ?")) {
     statement.setString(1, "Example O'Author");
@@ -28,6 +24,8 @@ try (Connection connection = DriverManager.getConnection("jdbc:elastic://localho
     }
 }
 ```
+
+The driver registers itself. Where a class name is needed, it is `gr.uoa.di.madgik.elastic.Driver`.
 
 ## Connection URL
 
@@ -47,16 +45,20 @@ jdbc:elastic://[http[s]://]host[:port][/path][?verifyHostname=true|false]
   limit. All rows are kept in memory.
 - **Nulls:** use `IS NULL` and `IS NOT NULL` to filter on missing values. A null value, or the text `"null"`, is sent
   unchanged.
-- **Time limit:** the driver waits until Elasticsearch answers.
-- **Sorting:** an aggregate without an alias can be used in `ORDER BY`; the driver adds the alias Elasticsearch needs.
+- **Dates:** `getDate` and `getTime` read dates in UTC. `getTimestamp` returns the exact instant. `getString` and
+  `getObject(index)` return the text sent by Elasticsearch, and `getObject(index, type)` also accepts `java.time` types.
+- **Time limit:** the driver waits until Elasticsearch answers, unless `setQueryTimeout` is used. After a timeout,
+  Elasticsearch may keep working on the query for a while.
+- **Connections:** open connections with the same URL and credentials share one HTTP client. Opening a connection doesn't
+  contact the server; `isValid` sends `SELECT 1`.
+- **Sorting:** an aggregate without an alias can be used in `ORDER BY`; the driver adds the alias Elasticsearch needs. The aggregate must also be
+  a whole item of the `SELECT` list, written the same way.
 - **Logging:** uses `java.util.logging`.
 
 ## Limitations
 
-- No transactions, updates, batches, callable statements, generated keys or `DatabaseMetaData`.
-- Read columns by index. Lookup by name and the column names in `ResultSetMetaData` are wrong.
-- Read columns that can be null, and dates, with `getString` or `getObject(index)`. The primitive getters fail on null, and
-  `getDate` and `getTimestamp` can't parse Elasticsearch's dates.
+- No transactions, updates, batches, callable statements, generated keys, `Statement.cancel` or `DatabaseMetaData`. Unsupported
+  methods throw `SQLFeatureNotSupportedException`.
 
 ## Building
 
