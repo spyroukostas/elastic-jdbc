@@ -1,3 +1,11 @@
+/*
+ * Copyright 2004-2023 H2 Group. Multiple-Licensed under the MPL 2.0, and the
+ * EPL 1.0 (https://h2database.com/html/license.html). Initial Developer: H2
+ * Group
+ *
+ * Based on org.h2.jdbc.JdbcConnection and modified for Elasticsearch. This
+ * file is available under the MPL 2.0: https://mozilla.org/MPL/2.0/
+ */
 package gr.uoa.di.madgik.elastic;
 
 import org.apache.http.HttpRequest;
@@ -49,7 +57,6 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
 
     JdbcConnection(ConnectionUrl connectionUrl, Properties properties) throws SQLException {
         try {
-            // TODO: refactor
             final CredentialsProvider credentialsProvider = new BasicCredentialsProvider();
             if (properties.containsKey("user") && properties.containsKey("password")) {
                 String username = properties.getProperty("user");
@@ -323,18 +330,19 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     }
 
     /**
-     * Translates a SQL statement into Elasticsearch SQL grammar.
+     * Translates a SQL statement into Elasticsearch SQL grammar, which has no
+     * statement terminator: a semicolon at the end is removed.
      *
      * @param sql an SQL statement that may contain one or more '?'
      *            parameter placeholders
-     * @return
+     * @return the statement to send to Elasticsearch
      * @throws SQLException if the connection is closed
      */
     @Override
     public String nativeSQL(String sql) throws SQLException {
         checkClosed();
-        // TODO: refactor
-        return sql.endsWith(";") ? sql.substring(0, sql.length() - 1) : sql;
+        String trimmed = sql.stripTrailing();
+        return trimmed.endsWith(";") ? trimmed.substring(0, trimmed.length() - 1) : sql;
     }
 
     /**

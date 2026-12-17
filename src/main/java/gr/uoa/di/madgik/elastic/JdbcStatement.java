@@ -195,7 +195,7 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
     @Override
     public boolean execute(String sql) throws SQLException {
         checkClosed();
-        execute(BoundSql.of(sql));
+        execute(BoundSql.of(connection.nativeSQL(sql)));
         return true;
     }
 

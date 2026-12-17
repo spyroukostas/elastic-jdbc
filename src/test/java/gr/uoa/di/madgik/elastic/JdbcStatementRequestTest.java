@@ -79,6 +79,20 @@ class JdbcStatementRequestTest {
     }
 
     @Test
+    void aSemicolonAtTheEndIsRemoved() throws Exception {
+        for (String sql : new String[]{"SELECT x FROM t;", "SELECT x FROM t; \n"}) {
+            connection.createStatement().executeQuery(sql);
+            assertEquals("SELECT x FROM t", new ObjectMapper().readTree(requestBody).path("query").asText(), sql);
+
+            requestBody = null;
+            connection.prepareStatement(sql).executeQuery();
+            assertEquals("SELECT x FROM t", new ObjectMapper().readTree(requestBody).path("query").asText(), sql);
+        }
+        assertSentUnchanged("SELECT x FROM t WHERE x = 'a;b;'");
+        assertSentUnchanged("SELECT x FROM t \n");
+    }
+
+    @Test
     void sqlCannotAddRequestFields() throws Exception {
         assertSentUnchanged("SELECT x FROM t\", \"fetch_size\": \"1");
     }
