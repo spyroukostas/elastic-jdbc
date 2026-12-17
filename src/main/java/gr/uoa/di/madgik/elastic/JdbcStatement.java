@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import gr.uoa.di.madgik.elastic.sql.BoundSql;
 import gr.uoa.di.madgik.elastic.sql.SqlResponseResults;
+import org.apache.http.ContentTooLongException;
 import org.apache.http.client.config.RequestConfig;
 import org.apache.http.util.EntityUtils;
 import org.elasticsearch.client.Request;
@@ -63,8 +64,9 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
         if (rsConcurrency != ResultSet.CONCUR_READ_ONLY) {
             throw new SQLFeatureNotSupportedException("rsConcurrency supports only ResultSet.CONCUR_READ_ONLY");
         }
-        if (rsHoldability != ResultSet.CLOSE_CURSORS_AT_COMMIT) {
-            throw new SQLFeatureNotSupportedException("rsHoldability supports only ResultSet.CLOSE_CURSORS_AT_COMMIT");
+        // There are no transactions and all rows are in memory, so both values behave the same.
+        if (rsHoldability != ResultSet.HOLD_CURSORS_OVER_COMMIT && rsHoldability != ResultSet.CLOSE_CURSORS_AT_COMMIT) {
+            throw new SQLException("Invalid result set holdability: " + rsHoldability);
         }
     }
 
@@ -93,6 +95,13 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
             if (resultSet != null) {
                 resultSet.close();
             }
+        }
+    }
+
+    /** Closes this statement if {@link #closeOnCompletion()} was requested and its current result set was closed. */
+    void resultSetClosed(ResultSet closedResultSet) throws SQLException {
+        if (closeOnCompletion && closedResultSet == resultSet) {
+            close();
         }
     }
 
@@ -234,10 +243,31 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
         } catch (ResponseException e) {
             logger.log(Level.FINE, "Elasticsearch rejected: " + sql, e);
             throw toSqlException(e, sql);
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             logger.log(Level.FINE, "Elasticsearch request failed: " + sql, e);
+            if (connection.isClosed()) {
+                throw new SQLNonTransientConnectionException("The connection has been closed; SQL: " + sql, "08003", e);
+            }
+            if (e instanceof RuntimeException) {
+                throw (RuntimeException) e;
+            }
+            ContentTooLongException tooLong = findCause(e, ContentTooLongException.class);
+            if (tooLong != null) {
+                throw new SQLNonTransientException("The response of Elasticsearch is too large: " + tooLong.getMessage()
+                    + "; SQL: " + sql, e);
+            }
             throw new SQLTransientConnectionException("Could not reach Elasticsearch: " + e + "; SQL: " + sql, "08001", e);
         }
+    }
+
+    /** The first exception of the given type in the chain of causes, or null. */
+    private static <T extends Throwable> T findCause(Throwable e, Class<T> type) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (type.isInstance(cause)) {
+                return type.cast(cause);
+            }
+        }
+        return null;
     }
 
     /** Frees what the server keeps for the cursor. It expires by itself if this fails. */
@@ -448,7 +478,7 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
     @Override
     public int getResultSetHoldability() throws SQLException {
         checkClosed();
-        return ResultSet.CLOSE_CURSORS_AT_COMMIT;
+        return ResultSet.HOLD_CURSORS_OVER_COMMIT;
     }
 
     @Override

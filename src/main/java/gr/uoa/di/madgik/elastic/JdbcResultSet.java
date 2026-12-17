@@ -98,7 +98,7 @@ public class JdbcResultSet extends JdbcWrapper implements ResultSet {
         if (!closed) {
             closed = true;
             if (statement != null) {
-                statement.closeOnCompletion();
+                statement.resultSetClosed(this);
             }
             rowsIterator = null;
         }

@@ -208,9 +208,11 @@ public class JdbcPreparedStatement extends JdbcStatement implements PreparedStat
         throw new UnsupportedOperationException("Unsupported Operation");
     }
 
+    /** Returns null before the query has run. */
     @Override
     public ResultSetMetaData getMetaData() throws SQLException {
-        return this.resultSet.getMetaData();
+        checkClosed();
+        return resultSet == null ? null : resultSet.getMetaData();
     }
 
     @Override

@@ -133,7 +133,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
      */
     private void checkClosed() throws SQLException {
         if (isClosed()) {
-            throw new SQLException("Connection has been closed.");
+            throw new SQLException("Connection has been closed.", "08003");
         }
     }
 
@@ -162,7 +162,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     public Statement createStatement(int resultSetType,
                                      int resultSetConcurrency) throws SQLException {
         checkClosed();
-        return new JdbcStatement(this, resultSetType, resultSetConcurrency, ResultSet.CLOSE_CURSORS_AT_COMMIT);
+        return new JdbcStatement(this, resultSetType, resultSetConcurrency, holdability);
     }
 
     /**
@@ -220,33 +220,35 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     public void close() throws SQLException {
         lock();
         try {
-            if (client != null) {
-                client.close();
+            RestClient closing = client;
+            // Cleared first, so a query that fails because of this call sees a closed connection.
+            client = null;
+            if (closing != null) {
+                closing.close();
             }
         } catch (Throwable e) {
             throw logAndConvert(e);
         } finally {
-            client = null;
             unlock();
         }
     }
 
     /**
-     * Switches auto commit on or off.
+     * Accepts only auto commit on.
      *
      * @param autoCommit true for auto commit on, false for off
+     * @throws SQLFeatureNotSupportedException if auto commit is switched off
      * @throws SQLException if the connection is closed
      */
     @Override
     public void setAutoCommit(boolean autoCommit) throws SQLException {
         checkClosed();
+        if (!autoCommit) {
+            throw new SQLFeatureNotSupportedException("Cannot disable auto-commit");
+        }
+        lock();
         try {
-            if (!autoCommit) {
-                throw new SQLFeatureNotSupportedException("Cannot disable auto-commit");
-            }
-            this.autoCommit = autoCommit;
-        } catch (Exception e) {
-            throw logAndConvert(e);
+            this.autoCommit = true;
         } finally {
             unlock();
         }
