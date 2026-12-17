@@ -192,9 +192,32 @@ class JdbcConnectionTest {
             assertEquals("28000", e.getSQLState());
             assertFalse(e.getMessage().contains("secret"), e.getMessage());
 
-            incomplete.setProperty(name, "");
-            new JdbcConnection("jdbc:elastic://localhost", incomplete).close();
+            incomplete.setProperty(name.equals("user") ? "password" : "user", "");
+            assertThrows(SQLException.class, () -> new JdbcConnection("jdbc:elastic://localhost", incomplete), name);
         }
+    }
+
+    @Test
+    void noLoginIsSentWithoutCredentials() throws Exception {
+        List<String> authorizations = new CopyOnWriteArrayList<>();
+        server.createContext("/_sql", exchange -> {
+            authorizations.add(String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
+            exchange.getRequestBody().readAllBytes();
+            exchange.sendResponseHeaders(500, -1);
+            exchange.close();
+        });
+        Properties empty = new Properties();
+        empty.setProperty("user", "");
+        empty.setProperty("password", "");
+        Properties emptyUser = new Properties();
+        emptyUser.setProperty("user", "");
+
+        for (Properties properties : List.of(new Properties(), empty, emptyUser)) {
+            try (JdbcConnection connection = new JdbcConnection("jdbc:elastic://127.0.0.1:" + server.getAddress().getPort(), properties)) {
+                assertThrows(SQLException.class, () -> connection.createStatement().executeQuery("SELECT x FROM t"));
+            }
+        }
+        assertEquals(List.of("null", "null", "null"), authorizations);
     }
 
     @Test

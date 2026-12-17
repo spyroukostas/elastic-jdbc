@@ -42,8 +42,8 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     }
 
     JdbcConnection(ConnectionUrl connectionUrl, Properties properties) throws SQLException {
-        String username = properties.getProperty("user");
-        String password = properties.getProperty("password");
+        String username = get(properties, "user");
+        String password = get(properties, "password");
         checkCredentials(username, password);
         try {
             client = new SqlClient(connectionUrl, username, password);
@@ -53,12 +53,18 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
         }
     }
 
-    /** Rejects a user without a password, and a password without a user. An empty value counts as not set. */
+    /** Returns the value of a property, or null if it is missing or empty. */
+    private static String get(Properties properties, String name) {
+        String value = properties.getProperty(name);
+        return value == null || value.isEmpty() ? null : value;
+    }
+
+    /** Rejects a user without a password, and a password without a user. */
     private static void checkCredentials(String username, String password) throws SQLException {
-        if (password == null && username != null && !username.isEmpty()) {
+        if (username != null && password == null) {
             throw new SQLInvalidAuthorizationSpecException("The user property is set, but the password is missing", "28000");
         }
-        if (username == null && password != null && !password.isEmpty()) {
+        if (username == null && password != null) {
             throw new SQLInvalidAuthorizationSpecException("The password property is set, but the user is missing", "28000");
         }
     }

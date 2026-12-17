@@ -37,7 +37,8 @@ jdbc:elastic://[http[s]://]host[:port][/path][?verifyHostname=true|false]
 - `path` is the one Elasticsearch is served under, for example behind a reverse proxy: `jdbc:elastic://https://example.org/elastic`.
 - `verifyHostname` is `true` by default. With `false`, the certificate of an `https` server must still be trusted, but may
   belong to another host.
-- Pass the credentials as the `user` and `password` properties; they are rejected in the URL.
+- Pass the credentials as the `user` and `password` properties; they are rejected in the URL. Leave out both
+  if Elasticsearch doesn't require a login; setting only one is an error. An empty value counts as not set.
 
 ## Behaviour
 
