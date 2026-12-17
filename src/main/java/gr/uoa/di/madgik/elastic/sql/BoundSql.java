@@ -77,27 +77,11 @@ public final class BoundSql {
 
     /** Positions of the {@code ?} characters outside string literals, quoted identifiers and comments. */
     private static List<Integer> placeholders(String sql) {
+        String code = SqlText.maskQuoted(sql);
         List<Integer> positions = new ArrayList<>();
-        int i = 0;
-        while (i < sql.length()) {
-            char c = sql.charAt(i);
-            if (c == '?') {
-                positions.add(i++);
-            } else if (c == '\'' || c == '"' || c == '`') {
-                i = endOf(sql, String.valueOf(c), i + 1);
-            } else if (sql.startsWith("--", i)) {
-                i = endOf(sql, "\n", i + 2);
-            } else if (sql.startsWith("/*", i)) {
-                i = endOf(sql, "*/", i + 2);
-            } else {
-                i++;
-            }
+        for (int i = code.indexOf('?'); i >= 0; i = code.indexOf('?', i + 1)) {
+            positions.add(i);
         }
         return positions;
-    }
-
-    private static int endOf(String sql, String terminator, int from) {
-        int end = sql.indexOf(terminator, from);
-        return end < 0 ? sql.length() : end + terminator.length();
     }
 }

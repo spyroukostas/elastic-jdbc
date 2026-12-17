@@ -1,9 +1,11 @@
 package gr.uoa.di.madgik.elastic.sql;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.logging.Logger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -13,7 +15,7 @@ import java.util.regex.Pattern;
  * SELECT list has no alias &mdash; it fails with
  * {@code sql_illegal_argument_exception: Cannot find backing column for ordering aggregation}.
  *
- * <p>The stats-tool query generator emits exactly that shape for {@code orderBy != xaxis}, e.g.
+ * <p>For example:
  * <pre>
  *   SELECT COUNT(DISTINCT p0.id), p0.x FROM t p0 GROUP BY p0.x ORDER BY COUNT(DISTINCT p0.id) DESC LIMIT 30
  * </pre>
@@ -24,19 +26,20 @@ import java.util.regex.Pattern;
  *   SELECT COUNT(DISTINCT p0.id) AS __ob0, p0.x FROM t p0 GROUP BY p0.x ORDER BY __ob0 DESC LIMIT 30
  * </pre>
  *
- * <p>It is intentionally string-level (no SQL parser). The generated SQL is a single, highly regular
- * {@code SELECT ... FROM ... [WHERE] [GROUP BY] ORDER BY ... [LIMIT]} statement. Anything it does not
- * recognise is returned unchanged.
+ * <p>Only complete select items are matched, by their exact text. An alias they already have is reused, with or without
+ * {@code AS}. Anything that is not recognised is returned unchanged.
  */
 public final class OrderByAliasRewriter {
 
     private static final Logger logger = Logger.getLogger(OrderByAliasRewriter.class.getName());
 
-    private static final Pattern LEADING_SELECT = Pattern.compile("(?is)^\\s*SELECT\\s+");
-    private static final Pattern ORDER_BY = Pattern.compile("(?is)\\sORDER\\s+BY\\s");
-    private static final Pattern LIMIT_OR_OFFSET = Pattern.compile("(?is)\\s(LIMIT|OFFSET)\\s");
-    private static final Pattern DIRECTION_SUFFIX =
-            Pattern.compile("(?is)\\s+(ASC|DESC)(\\s+NULLS\\s+(FIRST|LAST))?\\s*$");
+    private static final Pattern SELECT = Pattern.compile("(?i)^\\s*SELECT\\s+(?:(?:DISTINCT|ALL|TOP\\s+\\d+)\\s+)*");
+    private static final Pattern FROM = Pattern.compile("(?i)\\sFROM\\s");
+    private static final Pattern ORDER_BY = Pattern.compile("(?i)\\sORDER\\s+BY\\s");
+    private static final Pattern LIMIT_OR_OFFSET = Pattern.compile("(?i)\\s(?:LIMIT|OFFSET)\\s");
+    private static final Pattern DIRECTION = Pattern.compile(
+            "(?i)\\s+(?:(?:ASC|DESC)(?:\\s+NULLS\\s+(?:FIRST|LAST))?|NULLS\\s+(?:FIRST|LAST))$");
+    private static final Pattern ALIAS = Pattern.compile("(?i)(?:AS\\s+)?([A-Z_]\\w*|\"(?:[^\"]|\"\")+\")");
 
     private OrderByAliasRewriter() {
     }
@@ -55,225 +58,117 @@ public final class OrderByAliasRewriter {
     }
 
     private static String doRewrite(String sql) {
-        Matcher orderMatch = lastMatch(ORDER_BY, sql);
-        if (orderMatch == null) {
+        // Keywords, commas and parentheses found in this text belong to the outermost query.
+        String outer = SqlText.maskNested(sql);
+        if (outer == null) {
             return sql;
         }
-        String beforeOrder = sql.substring(0, orderMatch.start());
-        String orderKeyword = orderMatch.group();
-        String afterOrder = sql.substring(orderMatch.end());
-
-        // Separate the ORDER BY terms from a trailing LIMIT/OFFSET.
-        String orderClause = afterOrder;
-        String tail = "";
-        Matcher limitMatch = LIMIT_OR_OFFSET.matcher(afterOrder);
-        if (limitMatch.find() && topLevel(afterOrder, limitMatch.start())) {
-            orderClause = afterOrder.substring(0, limitMatch.start());
-            tail = afterOrder.substring(limitMatch.start());
-        }
-
-        // Split the head into "SELECT ", the select list, and " FROM ...".
-        Matcher selectMatch = LEADING_SELECT.matcher(beforeOrder);
-        if (!selectMatch.find()) {
+        Matcher select = SELECT.matcher(outer);
+        Matcher from = FROM.matcher(outer);
+        Matcher orderBy = ORDER_BY.matcher(outer);
+        if (!select.find() || !from.find(select.end()) || !orderBy.find(from.end() - 1)) {
             return sql;
         }
-        int selectListStart = selectMatch.end();
-        int fromIdx = indexOfTopLevelKeyword(beforeOrder, "FROM", selectListStart);
-        if (fromIdx < 0) {
-            return sql;
-        }
-        String leading = beforeOrder.substring(0, selectListStart);
-        String selectList = beforeOrder.substring(selectListStart, fromIdx);
-        String fromOnwards = beforeOrder.substring(fromIdx);
+        Matcher limit = LIMIT_OR_OFFSET.matcher(outer);
+        int orderEnd = limit.find(orderBy.end() - 1) ? limit.start() : sql.length();
 
-        // Rewrite each ORDER BY term that is an expression also present in the select list.
-        Map<String, String> aliases = new LinkedHashMap<>();
-        List<String> terms = splitTopLevel(orderClause, ',');
-        List<String> rewrittenTerms = new ArrayList<>(terms.size());
-        boolean changed = false;
+        List<Span> items = split(outer, select.end(), from.start());
+        Map<String, String> aliases = new HashMap<>();
+        // Replacements by position, applied from the last to the first so the positions stay valid.
+        TreeMap<Span, String> edits = new TreeMap<>(Comparator.comparingInt((Span span) -> span.start).reversed());
+        int created = 0;
 
-        for (String rawTerm : terms) {
-            String term = rawTerm.trim();
-            if (term.isEmpty()) {
-                rewrittenTerms.add(rawTerm);
+        for (Span term : split(outer, orderBy.end(), orderEnd)) {
+            Matcher direction = DIRECTION.matcher(outer).region(term.start, term.end);
+            Span expression = direction.find() ? new Span(term.start, direction.start()) : term;
+            if (expression.of(outer).indexOf('(') < 0) {
+                // Elasticsearch can sort by a plain column, an alias or an ordinal.
                 continue;
             }
-            int wsEnd = 0;
-            while (wsEnd < rawTerm.length() && Character.isWhitespace(rawTerm.charAt(wsEnd))) {
-                wsEnd++;
-            }
-            String leadingWs = rawTerm.substring(0, wsEnd);
-            Matcher dir = DIRECTION_SUFFIX.matcher(term);
-            String suffix = "";
-            String expr = term;
-            if (dir.find()) {
-                suffix = term.substring(dir.start());
-                expr = term.substring(0, dir.start());
-            }
-            expr = expr.trim();
-
-            if (expr.indexOf('(') < 0) {
-                // Plain column / alias / ordinal - Elasticsearch handles these fine.
-                rewrittenTerms.add(rawTerm);
-                continue;
-            }
-
-            String alias = aliases.get(expr);
+            String text = expression.of(sql);
+            String alias = aliases.get(text);
             if (alias == null) {
-                Aliased aliased = ensureAlias(selectList, expr, aliases.size());
-                if (aliased == null) {
-                    rewrittenTerms.add(rawTerm);
+                Span item = find(items, text, sql, outer);
+                if (item == null) {
                     continue;
                 }
-                selectList = aliased.selectList;
-                alias = aliased.alias;
-                aliases.put(expr, alias);
+                alias = existingAlias(item, text, sql, outer);
+                if (alias == null) {
+                    do {
+                        alias = "__ob" + created++;
+                    } while (sql.contains(alias));
+                    int end = item.start + text.length();
+                    edits.put(new Span(end, end), " AS " + alias);
+                }
+                aliases.put(text, alias);
             }
-            rewrittenTerms.add(leadingWs + alias + suffix);
-            changed = true;
+            edits.put(expression, alias);
         }
 
-        if (!changed) {
-            return sql;
-        }
-
-        StringBuilder newOrder = new StringBuilder();
-        for (int i = 0; i < rewrittenTerms.size(); i++) {
-            if (i > 0) {
-                newOrder.append(',');
-            }
-            newOrder.append(rewrittenTerms.get(i));
-        }
-
-        return leading + selectList + fromOnwards + orderKeyword + newOrder + tail;
+        StringBuilder result = new StringBuilder(sql);
+        edits.forEach((span, replacement) -> result.replace(span.start, span.end, replacement));
+        return result.toString();
     }
 
-    private static final class Aliased {
-        final String selectList;
-        final String alias;
-
-        Aliased(String selectList, String alias) {
-            this.selectList = selectList;
-            this.alias = alias;
+    /** The select item that consists of this expression and nothing else but an alias, or null. */
+    private static Span find(List<Span> items, String expression, String sql, String outer) {
+        Span aliased = null;
+        for (Span item : items) {
+            if (item.of(sql).equals(expression)) {
+                return item;
+            }
+            if (aliased == null && existingAlias(item, expression, sql, outer) != null) {
+                aliased = item;
+            }
         }
+        return aliased;
     }
 
-    /**
-     * Finds {@code expr} in {@code selectList}; if it is not already aliased, inserts {@code AS __obN}
-     * right after it. Returns {@code null} if the expression is not a standalone select item.
-     */
-    private static Aliased ensureAlias(String selectList, String expr, int aliasIndex) {
-        int pos = selectList.indexOf(expr);
-        while (pos >= 0) {
-            int end = pos + expr.length();
-            String rest = selectList.substring(end);
-            String restTrimmed = rest.replaceFirst("^\\s+", "");
-
-            // The expression must be a complete select item: end of list or a top-level comma follows.
-            if (restTrimmed.isEmpty() || restTrimmed.startsWith(",")) {
-                String alias = "__ob" + aliasIndex;
-                String newList = selectList.substring(0, end) + " AS " + alias + rest;
-                return new Aliased(newList, alias);
-            }
-            // Already aliased as "<expr> AS <name>" -> reuse the existing name.
-            Matcher m = Pattern.compile("(?is)^AS\\s+([A-Za-z_][A-Za-z0-9_]*)").matcher(restTrimmed);
-            if (m.find()) {
-                return new Aliased(selectList, m.group(1));
-            }
-            pos = selectList.indexOf(expr, pos + 1);
-        }
-        return null;
-    }
-
-    private static Matcher lastMatch(Pattern pattern, String s) {
-        Matcher scan = pattern.matcher(s);
-        int start = -1;
-        while (scan.find()) {
-            start = scan.start();
-        }
-        if (start < 0) {
+    private static String existingAlias(Span item, String expression, String sql, String outer) {
+        int end = item.start + expression.length();
+        if (end >= item.end || !sql.startsWith(expression, item.start)) {
             return null;
         }
-        Matcher result = pattern.matcher(s);
-        result.find(start);
-        return result;
+        Span rest = trim(outer, end, item.end);
+        boolean separated = rest.start > end || expression.endsWith(")");
+        Matcher alias = ALIAS.matcher(sql).region(rest.start, rest.end);
+        return separated && alias.matches() ? alias.group(1) : null;
     }
 
-    /** Index of a keyword at paren-depth 0 and outside string literals, matched case-insensitively. */
-    private static int indexOfTopLevelKeyword(String s, String keyword, int fromIdx) {
-        int depth = 0;
-        boolean inString = false;
-        for (int i = fromIdx; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (inString) {
-                if (c == '\'') {
-                    inString = false;
-                }
-                continue;
-            }
-            if (c == '\'') {
-                inString = true;
-            } else if (c == '(') {
-                depth++;
-            } else if (c == ')') {
-                depth--;
-            } else if (depth == 0 && (c == ' ' || c == '\t' || c == '\n' || c == '\r')) {
-                int j = i + 1;
-                if (j + keyword.length() <= s.length()
-                        && s.regionMatches(true, j, keyword, 0, keyword.length())) {
-                    int after = j + keyword.length();
-                    if (after >= s.length() || Character.isWhitespace(s.charAt(after))) {
-                        return j;
-                    }
-                }
+    /** Splits a part of the text at its commas. */
+    private static List<Span> split(String outer, int start, int end) {
+        List<Span> parts = new ArrayList<>();
+        int partStart = start;
+        for (int i = start; i <= end; i++) {
+            if (i == end || outer.charAt(i) == ',') {
+                parts.add(trim(outer, partStart, i));
+                partStart = i + 1;
             }
         }
-        return -1;
-    }
-
-    private static boolean topLevel(String s, int idx) {
-        int depth = 0;
-        boolean inString = false;
-        for (int i = 0; i < idx; i++) {
-            char c = s.charAt(i);
-            if (inString) {
-                if (c == '\'') {
-                    inString = false;
-                }
-            } else if (c == '\'') {
-                inString = true;
-            } else if (c == '(') {
-                depth++;
-            } else if (c == ')') {
-                depth--;
-            }
-        }
-        return depth == 0 && !inString;
-    }
-
-    private static List<String> splitTopLevel(String s, char delim) {
-        List<String> parts = new ArrayList<>();
-        int depth = 0;
-        boolean inString = false;
-        int start = 0;
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (inString) {
-                if (c == '\'') {
-                    inString = false;
-                }
-            } else if (c == '\'') {
-                inString = true;
-            } else if (c == '(') {
-                depth++;
-            } else if (c == ')') {
-                depth--;
-            } else if (c == delim && depth == 0) {
-                parts.add(s.substring(start, i));
-                start = i + 1;
-            }
-        }
-        parts.add(s.substring(start));
         return parts;
+    }
+
+    private static Span trim(String text, int start, int end) {
+        while (start < end && Character.isWhitespace(text.charAt(start))) {
+            start++;
+        }
+        while (end > start && Character.isWhitespace(text.charAt(end - 1))) {
+            end--;
+        }
+        return new Span(start, end);
+    }
+
+    private static final class Span {
+        final int start;
+        final int end;
+
+        Span(int start, int end) {
+            this.start = start;
+            this.end = end;
+        }
+
+        String of(String text) {
+            return text.substring(start, end);
+        }
     }
 }
