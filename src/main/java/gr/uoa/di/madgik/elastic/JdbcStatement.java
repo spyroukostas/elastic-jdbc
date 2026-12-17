@@ -15,6 +15,8 @@ import org.elasticsearch.client.ResponseException;
 import org.elasticsearch.client.RestClient;
 import org.elasticsearch.client.RestClientBuilder;
 
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLPeerUnverifiedException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.sql.*;
@@ -255,6 +257,13 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
             if (tooLong != null) {
                 throw new SQLNonTransientException("The response of Elasticsearch is too large: " + tooLong.getMessage()
                     + "; SQL: " + sql, e);
+            }
+            SSLException tlsFailure = findCause(e, SSLException.class);
+            if (tlsFailure != null) {
+                String hint = tlsFailure instanceof SSLPeerUnverifiedException
+                    ? ". If the server is trusted, the URL option " + ConnectionUrl.VERIFY_HOSTNAME + "=false skips this check" : "";
+                throw new SQLNonTransientConnectionException("Could not establish a secure connection to Elasticsearch: "
+                    + tlsFailure.getMessage() + hint + "; SQL: " + sql, "08001", e);
             }
             throw new SQLTransientConnectionException("Could not reach Elasticsearch: " + e + "; SQL: " + sql, "08001", e);
         }

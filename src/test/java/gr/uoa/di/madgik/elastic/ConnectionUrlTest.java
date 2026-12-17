@@ -32,6 +32,22 @@ class ConnectionUrlTest {
     }
 
     @Test
+    void theHostnameIsVerifiedUnlessSwitchedOff() throws Exception {
+        for (String address : new String[]{"https://es:9200", "https://es:9200/?", "https://es:9200?verifyHostname=true"}) {
+            assertTrue(parse(address).isVerifyHostname(), address);
+        }
+        assertFalse(parse("https://es:9200/?verifyHostname=false").isVerifyHostname());
+    }
+
+    @Test
+    void invalidValuesOfVerifyHostnameAreRejected() {
+        for (String options : new String[]{"verifyHostname", "verifyHostname=", "verifyHostname=no", "verifyhostname=false",
+            "verifyHostname=false&", "verifyHostname=false&verifyHostname=true", "verifyHostname=false&x=1"}) {
+            assertThrows(SQLException.class, () -> parse("https://es:9200?" + options), options);
+        }
+    }
+
+    @Test
     void credentialsInTheUrlAreRejectedWithoutShowingThem() {
         for (String address : new String[]{"user:secret@es:9200", "user:secret@es", "user:secret?secret@es", "https://user:secret@es:9200/"}) {
             SQLException e = assertThrows(SQLException.class, () -> parse(address), address);

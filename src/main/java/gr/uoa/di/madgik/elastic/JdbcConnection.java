@@ -71,6 +71,9 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
                     new RestClientBuilder.HttpClientConfigCallback() {
                         @Override
                         public HttpAsyncClientBuilder customizeHttpClient(HttpAsyncClientBuilder httpClientBuilder) {
+                            if (!connectionUrl.isVerifyHostname()) {
+                                httpClientBuilder.setSSLHostnameVerifier(NoopHostnameVerifier.INSTANCE);
+                            }
                             return httpClientBuilder
                                     .setDefaultIOReactorConfig(IOReactorConfig.custom()
                                             // A connection sends one request at a time; the default is one thread per CPU.
@@ -79,8 +82,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
                                             .setSoKeepAlive(true)
                                             .build())
                                     .setDefaultCredentialsProvider(credentialsProvider)
-                                    .setSSLContext(sslContext)
-                                    .setSSLHostnameVerifier(NoopHostnameVerifier.INSTANCE);
+                                    .setSSLContext(sslContext);
                         }
                     }
             );
