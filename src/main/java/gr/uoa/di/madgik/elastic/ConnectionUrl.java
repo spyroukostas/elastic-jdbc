@@ -2,10 +2,12 @@ package gr.uoa.di.madgik.elastic;
 
 import org.apache.http.HttpHost;
 
+import java.net.URI;
 import java.sql.SQLException;
 
 /**
- * Parses {@code jdbc:elastic://[http[s]://]host[:port][/][?verifyHostname=true|false]}.
+ * Parses {@code jdbc:elastic://[http[s]://]host[:port][/path][?verifyHostname=true|false]}.
+ * The path is the one Elasticsearch is served under, for example behind a reverse proxy.
  * {@code verifyHostname} is true by default and only matters for {@code https}.
  */
 final class ConnectionUrl {
@@ -13,10 +15,12 @@ final class ConnectionUrl {
     static final String VERIFY_HOSTNAME = "verifyHostname";
 
     private final HttpHost host;
+    private final String path;
     private final boolean verifyHostname;
 
-    private ConnectionUrl(HttpHost host, boolean verifyHostname) {
+    private ConnectionUrl(HttpHost host, String path, boolean verifyHostname) {
         this.host = host;
+        this.path = path;
         this.verifyHostname = verifyHostname;
     }
 
@@ -33,22 +37,36 @@ final class ConnectionUrl {
         String[] addressAndOptions = prefixAndAddress[1].split("\\?", 2);
 
         String address = addressAndOptions[0];
-        if (address.endsWith("/")) {
-            address = address.substring(0, address.length() - 1);
+        int schemeEnd = address.startsWith("http://") || address.startsWith("https://") ? address.indexOf("//") + 2 : 0;
+        int pathStart = address.indexOf('/', schemeEnd);
+        String path = "";
+        if (pathStart >= 0) {
+            path = parsePath(address.substring(pathStart));
+            address = address.substring(0, pathStart);
         }
         if (address.contains(",")) {
             throw new SQLException("Only one host is supported: " + address, "08001");
         }
         HttpHost host;
         try {
-            host = HttpHost.create(address.startsWith("http://") || address.startsWith("https://")
-                ? address : "http://" + address);
+            host = HttpHost.create(schemeEnd > 0 ? address : "http://" + address);
         } catch (IllegalArgumentException e) {
             throw new SQLException("Invalid host in the URL: " + e.getMessage(), "08001", e);
         }
 
         String options = addressAndOptions.length == 2 ? addressAndOptions[1] : "";
-        return new ConnectionUrl(host, parseVerifyHostname(options));
+        return new ConnectionUrl(host, path, parseVerifyHostname(options));
+    }
+
+    /** Returns the path without trailing slashes; empty for the root. */
+    private static String parsePath(String path) throws SQLException {
+        String trimmed = path.replaceAll("/+$", "");
+        try {
+            URI.create("http://host" + trimmed);
+        } catch (IllegalArgumentException e) {
+            throw new SQLException("Invalid path in the URL: " + path, "08001", e);
+        }
+        return trimmed;
     }
 
     private static boolean parseVerifyHostname(String options) throws SQLException {
@@ -75,6 +93,11 @@ final class ConnectionUrl {
 
     HttpHost getHost() {
         return host;
+    }
+
+    /** The path Elasticsearch is served under, such as {@code /elastic}; empty for the root. */
+    String getPath() {
+        return path;
     }
 
     boolean isVerifyHostname() {

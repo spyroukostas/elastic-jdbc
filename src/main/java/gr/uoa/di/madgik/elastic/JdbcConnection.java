@@ -57,6 +57,9 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
             sslContext.init(null, null, null);
 
             RestClientBuilder builder = RestClient.builder(connectionUrl.getHost());
+            if (!connectionUrl.getPath().isEmpty()) {
+                builder.setPathPrefix(connectionUrl.getPath());
+            }
             builder.setRequestConfigCallback(
                     new RestClientBuilder.RequestConfigCallback() {
                         @Override
@@ -88,7 +91,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
             );
             RestClient restClient = builder.build();
 
-            logger.fine("Connected to: " + connectionUrl.getHost());
+            logger.fine("Connected to: " + connectionUrl.getHost() + connectionUrl.getPath());
             client = restClient;
 
         } catch (Exception e) {

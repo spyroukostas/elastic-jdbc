@@ -22,6 +22,21 @@ class ConnectionUrlTest {
     }
 
     @Test
+    void thePathIsReadFromTheUrl() throws Exception {
+        for (String address : new String[]{"https://es/elastic", "https://es/elastic/", "https://es/elastic/?verifyHostname=false"}) {
+            assertEquals("https://es", parse(address).getHost().toURI(), address);
+            assertEquals("/elastic", parse(address).getPath(), address);
+        }
+        assertEquals("http://es:9200", parse("es:9200/a/b").getHost().toURI());
+        assertEquals("/a/b", parse("es:9200/a/b").getPath());
+        for (String address : new String[]{"es:9200", "es:9200/", "https://es", "https://es/?verifyHostname=true"}) {
+            assertEquals("", parse(address).getPath(), address);
+        }
+        assertThrows(SQLException.class, () -> parse("es:9200/a b"));
+        assertThrows(SQLException.class, () -> parse("https:///elastic"));
+    }
+
+    @Test
     void invalidAddressesAndOptionsAreRejected() {
         assertThrows(SQLException.class, () -> parse("es:abc"));
         assertThrows(SQLException.class, () -> parse("es1:9200,es2:9200"));
