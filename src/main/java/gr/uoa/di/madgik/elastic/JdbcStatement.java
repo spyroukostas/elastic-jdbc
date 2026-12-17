@@ -31,8 +31,8 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
     private static final Logger logger = Logger.getLogger(JdbcStatement.class.getName());
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** The most rows a query returns. They are all kept in memory. */
-    static final int MAX_ROWS = 10000;
+    /** The most rows a query returns unless {@link #setMaxRows} is used. They are all kept in memory. */
+    static final int DEFAULT_MAX_ROWS = 10000;
     /** Elasticsearch's page size when none is sent. */
     private static final int DEFAULT_PAGE_SIZE = 1000;
     /** Elasticsearch rejects larger pages (index.max_result_window). */
@@ -119,12 +119,14 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
         throw new UnsupportedOperationException("Unsupported Operation");
     }
 
+    /** Returns {@link Integer#MAX_VALUE} for larger limits. */
     @Override
     public int getMaxRows() throws SQLException {
         checkClosed();
-        return Math.toIntExact(maxRows);
+        return (int) Math.min(maxRows, Integer.MAX_VALUE);
     }
 
+    /** Limits the rows of a result, which are all kept in memory. 0 restores the driver's default of 10000. */
     @Override
     public void setMaxRows(int max) throws SQLException {
         checkClosed();
@@ -198,11 +200,12 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
     }
 
     /**
-     * Runs the query and reads its pages until the last one, or until {@link #MAX_ROWS} or {@code maxRows} rows.
+     * Runs the query and reads its pages until the last one, or until {@code maxRows} rows, or
+     * {@link #DEFAULT_MAX_ROWS} if it isn't set.
      */
     protected void execute(BoundSql query) throws SQLException {
-        boolean limitedByCaller = maxRows > 0 && maxRows <= MAX_ROWS;
-        int limit = limitedByCaller ? (int) maxRows : MAX_ROWS;
+        boolean limitedByCaller = maxRows > 0;
+        int limit = limitedByCaller ? (int) Math.min(maxRows, Integer.MAX_VALUE) : DEFAULT_MAX_ROWS;
         String sql = query.getParams().isEmpty() ? query.getSql() : query.getSql() + "; parameters: " + query.getParams();
 
         SqlResponseResults results = fetchPage(firstPageBody(query), sql);
@@ -217,7 +220,8 @@ public class JdbcStatement extends JdbcWrapper implements Statement {
         if (cursor != null) {
             closeCursor(cursor);
             if (!limitedByCaller) {
-                logger.warning("The result may be cut off: only the first " + MAX_ROWS + " rows are returned; SQL: "
+                logger.warning("The result may be cut off: only the first " + DEFAULT_MAX_ROWS
+                    + " rows are returned; use setMaxRows for more; SQL: "
                     + query.getSql());
             }
         }

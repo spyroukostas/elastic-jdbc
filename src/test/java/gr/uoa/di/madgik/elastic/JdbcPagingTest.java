@@ -252,13 +252,38 @@ class JdbcPagingTest {
     }
 
     @Test
-    void maxRowsAboveTheMaximumDoesNotRaiseIt() throws Exception {
+    void maxRowsRaisesTheDefaultLimit() throws Exception {
         Statement st = connection.createStatement();
         st.setMaxRows(20000);
         firstPage(10000, "c1");
+        nextPage(10000, 20000, "c2");
+        assertRows(20000, st.executeQuery(SQL));
+        assertEquals(1, closeRequests.size());
 
+        st.setMaxRows(25000);
+        firstPage(10000, "c1");
+        nextPage(10000, 20000, "c2");
+        nextPage(20000, 30000, null);
+        assertRows(25000, st.executeQuery(SQL));
+        assertTrue(warnings.isEmpty(), warnings.toString());
+
+        st.setMaxRows(0);
+        firstPage(10000, "c1");
         assertRows(10000, st.executeQuery(SQL));
         assertEquals(1, warnings.size());
+    }
+
+    @Test
+    void maxRowsAboveTheIntegerRangeReadsEverything() throws Exception {
+        Statement st = connection.createStatement();
+        st.setLargeMaxRows(5_000_000_000L);
+        assertEquals(5_000_000_000L, st.getLargeMaxRows());
+        assertEquals(Integer.MAX_VALUE, st.getMaxRows());
+
+        firstPage(10000, "c1");
+        nextPage(10000, 12000, null);
+        assertRows(12000, st.executeQuery(SQL));
+        assertTrue(warnings.isEmpty(), warnings.toString());
     }
 
     @Test
