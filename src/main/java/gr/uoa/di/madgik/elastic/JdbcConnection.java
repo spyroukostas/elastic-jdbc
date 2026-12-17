@@ -1,13 +1,17 @@
 package gr.uoa.di.madgik.elastic;
 
+import org.apache.http.HttpRequest;
+import org.apache.http.HttpResponse;
 import org.apache.http.auth.AuthScope;
 import org.apache.http.auth.UsernamePasswordCredentials;
 import org.apache.http.client.CredentialsProvider;
 import org.apache.http.client.config.RequestConfig;
 import org.apache.http.conn.ssl.NoopHostnameVerifier;
 import org.apache.http.impl.client.BasicCredentialsProvider;
+import org.apache.http.impl.client.DefaultRedirectStrategy;
 import org.apache.http.impl.nio.client.HttpAsyncClientBuilder;
 import org.apache.http.impl.nio.reactor.IOReactorConfig;
+import org.apache.http.protocol.HttpContext;
 import org.elasticsearch.client.RestClient;
 import org.elasticsearch.client.RestClientBuilder;
 
@@ -50,7 +54,7 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
             if (properties.containsKey("user") && properties.containsKey("password")) {
                 String username = properties.getProperty("user");
                 String password = properties.getProperty("password");
-                credentialsProvider.setCredentials(AuthScope.ANY, new UsernamePasswordCredentials(username, password));
+                credentialsProvider.setCredentials(new AuthScope(connectionUrl.getHost()), new UsernamePasswordCredentials(username, password));
             }
 
             SSLContext sslContext = SSLContext.getInstance("TLS");
@@ -84,6 +88,13 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
                                             // Ends the wait for an answer when the network connection is dead.
                                             .setSoKeepAlive(true)
                                             .build())
+                                    // A redirect could lead to another host, and turns a POST into a GET.
+                                    .setRedirectStrategy(new DefaultRedirectStrategy() {
+                                        @Override
+                                        public boolean isRedirected(HttpRequest request, HttpResponse response, HttpContext context) {
+                                            return false;
+                                        }
+                                    })
                                     .setDefaultCredentialsProvider(credentialsProvider)
                                     .setSSLContext(sslContext);
                         }

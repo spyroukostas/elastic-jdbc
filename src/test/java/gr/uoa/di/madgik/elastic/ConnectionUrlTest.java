@@ -33,6 +33,7 @@ class ConnectionUrlTest {
             assertEquals("", parse(address).getPath(), address);
         }
         assertThrows(SQLException.class, () -> parse("es:9200/a b"));
+        assertThrows(SQLException.class, () -> parse("es:9200/a#x"));
         assertThrows(SQLException.class, () -> parse("https:///elastic"));
     }
 

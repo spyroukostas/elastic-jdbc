@@ -60,6 +60,9 @@ final class ConnectionUrl {
 
     /** Returns the path without trailing slashes; empty for the root. */
     private static String parsePath(String path) throws SQLException {
+        if (path.contains("#")) {
+            throw new SQLException("The path in the URL can't contain #: " + path, "08001");
+        }
         String trimmed = path.replaceAll("/+$", "");
         try {
             URI.create("http://host" + trimmed);
