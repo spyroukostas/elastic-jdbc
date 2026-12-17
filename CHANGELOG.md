@@ -7,6 +7,7 @@
 * unsupported methods throw `SQLFeatureNotSupportedException` instead of the unchecked `UnsupportedOperationException`.
 * `isValid` sends `SELECT 1` to the server; before, it returned true for any open connection. Connection pools call it before handing out an idle connection, so their connection timeout should be longer than their validation timeout.
 * `getColumnName` and `getColumnLabel` of `ResultSetMetaData` return the name of the column instead of its type, which is still available from `getColumnTypeName`.
+* connecting with a user but no password, or a password but no user, fails. Before, the driver connected without a login. Set both or neither; an empty value counts as not set.
 * for classes that extend `JdbcStatement`: the field `client` is removed, and `connection` is a `JdbcConnection`.
 
 ### Features
@@ -20,22 +21,25 @@
 * limit the waiting time of a query with `setQueryTimeout` ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
 * check the server in `isValid` ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
 * report column types and classes in `ResultSetMetaData`, and read dates as `java.time` types ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
+* publish a sources jar, and add the notices for the H2 and PostgreSQL code to the jar ([71a39cc](https://github.com/spyroukostas/elastic-jdbc/commit/71a39cce2411389e3268547a77d5f6ea75709fdb))
 
 ### Bug Fixes
 
 * make `setAutoCommit(true)` and `prepareStatement(sql, type, concurrency)` work, and close statements that have an open result set ([d85bb50](https://github.com/spyroukostas/elastic-jdbc/commit/d85bb5067be868799945b3c150703d9b32e099fc))
+* return null from `PreparedStatement.getMetaData` before the query has run, instead of failing ([d85bb50](https://github.com/spyroukostas/elastic-jdbc/commit/d85bb5067be868799945b3c150703d9b32e099fc))
 * report `HOLD_CURSORS_OVER_COMMIT` as the holdability of statements ([d85bb50](https://github.com/spyroukostas/elastic-jdbc/commit/d85bb5067be868799945b3c150703d9b32e099fc))
 * throw an `SQLException` (08003) for queries on a closed connection, and report responses that are too large ([d85bb50](https://github.com/spyroukostas/elastic-jdbc/commit/d85bb5067be868799945b3c150703d9b32e099fc))
 * stop following redirects, and send the credentials only to the configured host ([749729d](https://github.com/spyroukostas/elastic-jdbc/commit/749729d7cf591918cdffed0bc76ecfa020166cd7))
 * remove a semicolon at the end of the SQL also when spaces follow it, and for plain statements ([2f62d51](https://github.com/spyroukostas/elastic-jdbc/commit/2f62d517aad30cb5bcc3c32dec7409b740910533))
-* report a user without a password, or a password without a user, instead of connecting without a login
-* store the values of `setClientInfo` instead of rejecting almost all of them
-* log connection messages as `gr.uoa.di.madgik.elastic.JdbcConnection` instead of `gr.madgeek.elastic.Driver`
-* reject a `#` in the URL path, and report JSON that isn't an SQL result ([749729d](https://github.com/spyroukostas/elastic-jdbc/commit/749729d7cf591918cdffed0bc76ecfa020166cd7))
+* report a user without a password, or a password without a user, instead of connecting without a login ([86e3b0a](https://github.com/spyroukostas/elastic-jdbc/commit/86e3b0a89e3cccc0e08c98705a12ae6f1c27acb6))
+* send no login when the user and password are empty ([06cc037](https://github.com/spyroukostas/elastic-jdbc/commit/06cc037347f3565537b5167999c44d9f2eaeb238))
+* store the values of `setClientInfo` instead of rejecting almost all of them ([86e3b0a](https://github.com/spyroukostas/elastic-jdbc/commit/86e3b0a89e3cccc0e08c98705a12ae6f1c27acb6))
+* log connection messages as `gr.uoa.di.madgik.elastic.JdbcConnection` instead of `gr.madgeek.elastic.Driver` ([86e3b0a](https://github.com/spyroukostas/elastic-jdbc/commit/86e3b0a89e3cccc0e08c98705a12ae6f1c27acb6))
+* report JSON that isn't an SQL result ([749729d](https://github.com/spyroukostas/elastic-jdbc/commit/749729d7cf591918cdffed0bc76ecfa020166cd7))
 * end a query that is still connecting when its connection is closed; it was stuck forever ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
 * find columns by name ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
 * return 0 or false for null from the primitive getters, and read Elasticsearch's dates with `getDate`, `getTime` and `getTimestamp` ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
-* throw an `SQLException` for values that can't be converted, and when there is no current row ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
+* throw an `SQLException` for values that can't be converted, when a URL is malformed, and when there is no current row ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
 * accept hints such as `setPoolable`, and report HTTP 503 as a transient error ([248de5e](https://github.com/spyroukostas/elastic-jdbc/commit/248de5e2881baf39daa74bf809c6aedea0c991de))
 * sort by the right column when the expression in `ORDER BY` is only a part of a selected one, and recognise quoted aliases and aliases without `AS` ([21119ae](https://github.com/spyroukostas/elastic-jdbc/commit/21119aed7eb973e60a891fa45d386c76cd8d5739))
 
