@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLClientInfoException;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.util.Arrays;
@@ -78,6 +79,43 @@ class JdbcConnectionTest {
             started.removeAll(before);
             assertEquals(1, started.size(), started.toString());
         }
+    }
+
+    @Test
+    void incompleteCredentialsAreRejected() throws Exception {
+        for (String name : new String[]{"user", "password"}) {
+            Properties incomplete = new Properties();
+            incomplete.setProperty(name, "secret");
+
+            SQLException e = assertThrows(SQLException.class, () -> new JdbcConnection("jdbc:elastic://localhost", incomplete), name);
+
+            assertEquals("28000", e.getSQLState());
+            assertFalse(e.getMessage().contains("secret"), e.getMessage());
+
+            incomplete.setProperty(name, "");
+            new JdbcConnection("jdbc:elastic://localhost", incomplete).close();
+        }
+    }
+
+    @Test
+    void clientInfoIsStored() throws Exception {
+        JdbcConnection connection = connect();
+        connection.setClientInfo("ApplicationName", "app");
+        assertEquals("app", connection.getClientInfo("ApplicationName"));
+        assertEquals("1", connection.getClientInfo("numServers"));
+
+        Properties replacement = new Properties();
+        replacement.setProperty("ClientUser", "someone");
+        connection.setClientInfo(replacement);
+        assertNull(connection.getClientInfo("ApplicationName"));
+        assertEquals("someone", connection.getClientInfo("ClientUser"));
+
+        connection.setClientInfo("ClientUser", null);
+        assertNull(connection.getClientInfo("ClientUser"));
+
+        connection.close();
+        assertThrows(SQLClientInfoException.class, () -> connection.setClientInfo("ApplicationName", "app"));
+        assertThrows(SQLException.class, connection::getClientInfo);
     }
 
     @Test

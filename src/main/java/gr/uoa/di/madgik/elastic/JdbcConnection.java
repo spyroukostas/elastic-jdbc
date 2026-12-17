@@ -34,7 +34,7 @@ import java.util.stream.Collectors;
 
 public class JdbcConnection extends JdbcWrapper implements Connection {
 
-    private static final Logger logger = Logger.getLogger("gr.madgeek.elastic.Driver");
+    private static final Logger logger = Logger.getLogger(JdbcConnection.class.getName());
 
     private static final String NUM_SERVERS = "numServers";
     private static final String PREFIX_SERVER = "server";
@@ -49,18 +49,19 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
 
     private int holdability = ResultSet.HOLD_CURSORS_OVER_COMMIT;
 
-    private Map<String, ClientInfoStatus> clientInfo;
+    private final Map<String, String> clientInfo = new HashMap<>();
 
     public JdbcConnection(String url, Properties properties) throws SQLException {
         this(ConnectionUrl.parse(url), properties);
     }
 
     JdbcConnection(ConnectionUrl connectionUrl, Properties properties) throws SQLException {
+        String username = properties.getProperty("user");
+        String password = properties.getProperty("password");
+        checkCredentials(username, password);
         try {
             final CredentialsProvider credentialsProvider = new BasicCredentialsProvider();
-            if (properties.containsKey("user") && properties.containsKey("password")) {
-                String username = properties.getProperty("user");
-                String password = properties.getProperty("password");
+            if (username != null && password != null) {
                 credentialsProvider.setCredentials(new AuthScope(connectionUrl.getHost()), new UsernamePasswordCredentials(username, password));
             }
 
@@ -116,6 +117,16 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
 
         } catch (Exception e) {
             throw logAndConvert(e);
+        }
+    }
+
+    /** Rejects a user without a password, and a password without a user. An empty value counts as not set. */
+    private static void checkCredentials(String username, String password) throws SQLException {
+        if (password == null && username != null && !username.isEmpty()) {
+            throw new SQLInvalidAuthorizationSpecException("The user property is set, but the password is missing", "28000");
+        }
+        if (username == null && password != null && !password.isEmpty()) {
+            throw new SQLInvalidAuthorizationSpecException("The password property is set, but the user is missing", "28000");
         }
     }
 
@@ -798,59 +809,43 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
     }
 
     /**
-     * Set a client property.
-     * For unsupported properties a SQLClientInfoException is thrown.
+     * Sets a client property. It is only stored, not sent to Elasticsearch.
      *
      * @param name  the name of the property
-     * @param value the value
+     * @param value the value, or null to remove the property
+     * @throws SQLClientInfoException if the connection is closed or the name is null
      */
     @Override
     public void setClientInfo(String name, String value) throws SQLClientInfoException {
-        try {
-            if (clientInfo == null) {
-                clientInfo = new HashMap<>();
-            }
-            if (Objects.equals(value, getClientInfo(name))) {
-                return;
-            }
-            clientInfo.put(name, ClientInfoStatus.valueOf(value));
-
-        } catch (Exception e) {
-            throw new SQLClientInfoException(e.getMessage(), clientInfo, logAndConvert(e));
+        checkClientInfoCanBeSet();
+        if (name == null) {
+            throw new SQLClientInfoException("The name of a client property can't be null", Collections.emptyMap());
         }
-    }
-
-    private static SQLClientInfoException convertToClientInfoException(SQLException x) {
-        if (x instanceof SQLClientInfoException) {
-            return (SQLClientInfoException) x;
+        if (value == null) {
+            clientInfo.remove(name);
+        } else {
+            clientInfo.put(name, value);
         }
-        return new SQLClientInfoException(x.getMessage(), x.getSQLState(),
-                x.getErrorCode(), null, null);
     }
 
     /**
-     * Set the client properties. This replaces all existing properties. This
-     * method always throws a SQLClientInfoException in standard mode. In
-     * compatibility mode some properties may be supported (see
-     * setProperty(String, String) for details).
+     * Sets the client properties. This replaces all existing properties.
      *
      * @param properties the list of client info properties to set
-     * @throws SQLClientInfoException
+     * @throws SQLClientInfoException if the connection is closed
      */
     @Override
     public void setClientInfo(Properties properties) throws SQLClientInfoException {
-        try {
-            if (clientInfo == null) {
-                clientInfo = new HashMap<>();
-            } else {
-                clientInfo.clear();
-            }
-            for (Map.Entry<Object, Object> entry : properties.entrySet()) {
-                setClientInfo((String) entry.getKey(),
-                        (String) entry.getValue());
-            }
-        } catch (Exception e) {
-            throw convertToClientInfoException(logAndConvert(e));
+        checkClientInfoCanBeSet();
+        clientInfo.clear();
+        for (String name : properties.stringPropertyNames()) {
+            clientInfo.put(name, properties.getProperty(name));
+        }
+    }
+
+    private void checkClientInfoCanBeSet() throws SQLClientInfoException {
+        if (isClosed()) {
+            throw new SQLClientInfoException("Connection has been closed.", "08003", Collections.emptyMap());
         }
     }
 
@@ -861,15 +856,12 @@ public class JdbcConnection extends JdbcWrapper implements Connection {
      */
     @Override
     public Properties getClientInfo() throws SQLException {
+        checkClosed();
         try {
             List<String> serverList = client.getNodes().stream().map(n -> n.getHost().toURI()).collect(Collectors.toList());
             Properties p = new Properties();
 
-            if (clientInfo != null) {
-                for (Map.Entry<String, ClientInfoStatus> entry : clientInfo.entrySet()) {
-                    p.setProperty(entry.getKey(), entry.getValue().name());
-                }
-            }
+            p.putAll(clientInfo);
 
             p.setProperty(NUM_SERVERS, Integer.toString(serverList.size()));
             for (int i = 0; i < serverList.size(); i++) {

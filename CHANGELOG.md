@@ -18,7 +18,10 @@
 * report `HOLD_CURSORS_OVER_COMMIT` as the holdability of statements ([d85bb50](https://github.com/spyroukostas/elastic-jdbc/commit/d85bb5067be868799945b3c150703d9b32e099fc))
 * throw an `SQLException` (08003) for queries on a closed connection, and report responses that are too large ([d85bb50](https://github.com/spyroukostas/elastic-jdbc/commit/d85bb5067be868799945b3c150703d9b32e099fc))
 * stop following redirects, and send the credentials only to the configured host ([749729d](https://github.com/spyroukostas/elastic-jdbc/commit/749729d7cf591918cdffed0bc76ecfa020166cd7))
-* remove a semicolon at the end of the SQL also when spaces follow it, and for plain statements
+* remove a semicolon at the end of the SQL also when spaces follow it, and for plain statements ([2f62d51](https://github.com/spyroukostas/elastic-jdbc/commit/2f62d517aad30cb5bcc3c32dec7409b740910533))
+* report a user without a password, or a password without a user, instead of connecting without a login
+* store the values of `setClientInfo` instead of rejecting almost all of them
+* log connection messages as `gr.uoa.di.madgik.elastic.JdbcConnection` instead of `gr.madgeek.elastic.Driver`
 * reject a `#` in the URL path, and report JSON that isn't an SQL result ([749729d](https://github.com/spyroukostas/elastic-jdbc/commit/749729d7cf591918cdffed0bc76ecfa020166cd7))
 
 ## [1.0.2](https://github.com/spyroukostas/elastic-jdbc/compare/fbd3cdd507ae9f43a93120ca76e01632acaf2376...v1.0.2) (2026-12-17)
