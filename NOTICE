@@ -1,0 +1,18 @@
+elastic-jdbc
+
+The source code is in elastic-jdbc-<version>-sources.jar, published next to this
+jar.
+
+This product includes code from the following projects.
+
+H2 Database Engine (https://h2database.com)
+  Copyright 2004-2023 H2 Group
+  gr.uoa.di.madgik.elastic.JdbcConnection is a modified version of
+  org.h2.jdbc.JdbcConnection. That file is licensed under the Mozilla Public
+  License 2.0; see licenses/MPL-2.0.txt.
+
+PostgreSQL JDBC Driver (https://jdbc.postgresql.org)
+  Copyright (c) 1997, PostgreSQL Global Development Group
+  gr.uoa.di.madgik.elastic.Driver contains code from org.postgresql.Driver for
+  registering and deregistering the driver. That code is licensed under the BSD
+  2-Clause License; see licenses/BSD-2-Clause-pgjdbc.txt.

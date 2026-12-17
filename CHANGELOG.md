@@ -1,3 +1,26 @@
+## [2.0.0](https://github.com/spyroukostas/elastic-jdbc/compare/v1.0.2...2.0.0) (2026-12-17)
+
+### ⚠ BREAKING CHANGES
+
+* `https` connections fail when the certificate doesn't cover the host in the URL, such as an IP address or an internal alias. Fix the certificate, or add `?verifyHostname=false` to the URL. Connections over `http` are not affected.
+* `= ?` and `!= ?` are no longer turned into `IS NULL` and `IS NOT NULL` when the value is null or the text `"null"`. Write `IS NULL` or `IS NOT NULL` in the query. Without this change, filters like `!= "null"` no longer hide missing values, and no error is reported.
+
+### Features
+
+* verify the TLS hostname by default; TLS failures are no longer reported as transient ([0bc3e1f](https://github.com/spyroukostas/elastic-jdbc/commit/0bc3e1fb2ffa74611b0d7b3dc8d256ca613825df))
+* send null and the text "null" unchanged ([06ead5b](https://github.com/spyroukostas/elastic-jdbc/commit/06ead5ba81e3b006c5351aaadf19e4e60c5134e3))
+* honour `setMaxRows` above 10000, which was silently capped before; all rows are kept in memory ([1c28171](https://github.com/spyroukostas/elastic-jdbc/commit/1c28171011416d623e4de8fe647e6b3d40d33c88))
+* accept a path in the JDBC URL, for Elasticsearch behind a reverse proxy ([8952d9b](https://github.com/spyroukostas/elastic-jdbc/commit/8952d9b329af5bfde1de2a773df22cc041f32f7c))
+
+### Bug Fixes
+
+* make `setAutoCommit(true)` and `prepareStatement(sql, type, concurrency)` work, and close statements that have an open result set ([d85bb50](https://github.com/spyroukostas/elastic-jdbc/commit/d85bb5067be868799945b3c150703d9b32e099fc))
+* report `HOLD_CURSORS_OVER_COMMIT` as the holdability of statements ([d85bb50](https://github.com/spyroukostas/elastic-jdbc/commit/d85bb5067be868799945b3c150703d9b32e099fc))
+* throw an `SQLException` (08003) for queries on a closed connection, and report responses that are too large ([d85bb50](https://github.com/spyroukostas/elastic-jdbc/commit/d85bb5067be868799945b3c150703d9b32e099fc))
+* stop following redirects, and send the credentials only to the configured host ([749729d](https://github.com/spyroukostas/elastic-jdbc/commit/749729d7cf591918cdffed0bc76ecfa020166cd7))
+* remove a semicolon at the end of the SQL also when spaces follow it, and for plain statements
+* reject a `#` in the URL path, and report JSON that isn't an SQL result ([749729d](https://github.com/spyroukostas/elastic-jdbc/commit/749729d7cf591918cdffed0bc76ecfa020166cd7))
+
 ## [1.0.2](https://github.com/spyroukostas/elastic-jdbc/compare/fbd3cdd507ae9f43a93120ca76e01632acaf2376...v1.0.2) (2026-12-17)
 
 ### Bug Fixes
